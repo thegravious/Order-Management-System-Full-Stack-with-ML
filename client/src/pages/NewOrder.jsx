@@ -1,3 +1,4 @@
+
 import React, {
   useCallback,
   useEffect,
@@ -9,10 +10,34 @@ import OcrResultPanel from '../components/OcrResultPanel';
 import { useAuth } from '../context/AuthContext';
 
 const MAX_IMAGES = 10;
-const ALLOWED_UNITS = new Set(['Piece', 'Bundle', 'Box', 'Roll']);
+
+const ALLOWED_UNITS = new Set([
+  'Piece',
+  'Bundle',
+  'Box',
+  'Roll',
+]);
+
+const CATEGORY_OPTIONS = [
+  'Foam',
+  'Mattress',
+  'Pillow',
+  'Cover',
+  'Other',
+];
+
+const ML_FIELDS = [
+  'description',
+  'size',
+  'density',
+  'quantity',
+  'unit',
+  'category',
+];
+
 const INCH_TO_M = 0.0254;
 const MM_TO_M = 0.001;
-const DEFAULT_FOAM_THICKNESS_IN = 1; // Used when slip lists 2D size (e.g., 76x70)
+const DEFAULT_FOAM_THICKNESS_IN = 1;
 
 async function parseJsonSafe(res) {
   const text = await res.text();
@@ -46,35 +71,49 @@ function tryParseJsonString(value) {
 function normalizeUnit(unit) {
   const raw = String(unit || 'Piece').trim();
   if (!raw) return 'Piece';
+
   const lower = raw.toLowerCase();
-  if (lower === 'piece' || lower === 'pc' || lower === 'pcs') return 'Piece';
-  if (lower === 'bundle' || lower === 'bdl') return 'Bundle';
-  if (lower === 'box') return 'Box';
-  if (lower === 'roll' || lower === 'rolls') return 'Roll';
+
+  if (['piece', 'pc', 'pcs'].includes(lower)) return 'Piece';
+  if (['bundle', 'bdl', 'bd'].includes(lower)) return 'Bundle';
+  if (['box', 'boxes'].includes(lower)) return 'Box';
+  if (['roll', 'rolls'].includes(lower)) return 'Roll';
+
   return ALLOWED_UNITS.has(raw) ? raw : 'Piece';
 }
 
 function normalizeDeliveryStatus(status, dispatchedQty = 0, quantity = 0) {
   const raw = String(status || '').trim().toLowerCase();
-  if (raw === 'delivered' || raw === 'completed' || raw === 'dispatched') {
+
+  if (
+    raw === 'delivered' ||
+    raw === 'completed' ||
+    raw === 'dispatched'
+  ) {
     return 'delivered';
   }
+
   if (raw === 'partial' || raw === 'partially_delivered') {
     return 'partial';
   }
-  if (raw === 'pending') {
-    return 'pending';
-  }
+
+  if (raw === 'pending') return 'pending';
   if (quantity > 0 && dispatchedQty >= quantity) return 'delivered';
   if (dispatchedQty > 0) return 'partial';
+
   return 'pending';
 }
 
 function normalizeRateSource(source, rate = 0) {
-  const raw = String(source || '').trim().toLowerCase().replace(/_/g, '-');
+  const raw = String(source || '')
+    .trim()
+    .toLowerCase()
+    .replace(/_/g, '-');
+
   if (raw === 'rate-master') return 'rate-master';
   if (raw === 'manual') return 'manual';
   if (raw === 'none') return 'none';
+
   return Number(rate) > 0 ? 'rate-master' : 'none';
 }
 
@@ -95,10 +134,12 @@ function extractRateValue(item) {
     item?.perKgRate,
     item?.amount,
   ];
+
   for (const val of candidates) {
     const num = Number(val);
     if (Number.isFinite(num) && num > 0) return num;
   }
+
   return 0;
 }
 
@@ -107,15 +148,22 @@ function parseDimensionsToMeters(sizeStr) {
   if (!raw) return null;
 
   const isMm = /\bmm\b/.test(raw);
-  const cleaned = raw.replace(/\b(inch|inches|in|mm|cm|ft|feet)\b/g, ' ');
+
+  const cleaned = raw.replace(
+    /\b(inch|inches|in|mm|cm|ft|feet)\b/g,
+    ' '
+  );
+
   const parts = cleaned
     .split(/[x×*]+/i)
-    .map((p) => parseFloat(p.replace(/[^0-9.]/g, '')))
-    .filter((n) => Number.isFinite(n) && n > 0);
+    .map((part) => parseFloat(part.replace(/[^0-9.]/g, '')))
+    .filter((num) => Number.isFinite(num) && num > 0);
 
-  if (parts.length === 0) return null;
+  if (!parts.length) return null;
 
-  const looksLikeMm = isMm || (parts.length >= 3 && Math.max(...parts) > 150);
+  const looksLikeMm =
+    isMm || (parts.length >= 3 && Math.max(...parts) > 150);
+
   const scale = looksLikeMm ? MM_TO_M : INCH_TO_M;
 
   if (parts.length >= 3) {
@@ -138,14 +186,26 @@ function parseDimensionsToMeters(sizeStr) {
 }
 
 function calculateFoamMetrics(row) {
+  // Density-based weight applies only to Foam.
+  if (row.category !== 'Foam') {
+    return {
+      weightPerUnitKg: 0,
+      totalWeightKg: 0,
+      hasWeight: false,
+    };
+  }
+
   const qty = Math.max(Number(row.quantity) || 0, 0);
-  const density = parseFloat(String(row.density || '').replace(/[^0-9.]/g, ''));
+  const density = parseFloat(
+    String(row.density || '').replace(/[^0-9.]/g, '')
+  );
   const dims = parseDimensionsToMeters(row.size);
 
   if (dims && Number.isFinite(density) && density > 0) {
     const volumePerUnitM3 = dims.l * dims.w * dims.h;
     const weightPerUnitKg = volumePerUnitM3 * density;
     const totalWeightKg = Number((weightPerUnitKg * qty).toFixed(3));
+
     return {
       weightPerUnitKg: Number(weightPerUnitKg.toFixed(3)),
       totalWeightKg,
@@ -161,7 +221,7 @@ function calculateFoamMetrics(row) {
 }
 
 function findMatchingRate(row, rateList = [], activeVendorId = '') {
-  if (!Array.isArray(rateList) || rateList.length === 0) return null;
+  if (!Array.isArray(rateList) || !rateList.length) return null;
 
   const targetDesc = normalizeMatchText(row.description);
   const targetDensity = normalizeMatchText(row.density);
@@ -175,15 +235,19 @@ function findMatchingRate(row, rateList = [], activeVendorId = '') {
     if (rateVal <= 0) continue;
 
     const itemDesc = normalizeMatchText(
-      item.description || item.name || item.productName || item.title
+      item.description ||
+      item.name ||
+      item.productName ||
+      item.title
     );
+
     const itemDensity = normalizeMatchText(item.density);
 
     let score = 0;
+
     if (targetDesc && itemDesc) {
-      if (itemDesc === targetDesc) {
-        score += 50;
-      } else if (
+      if (itemDesc === targetDesc) score += 50;
+      else if (
         itemDesc.includes(targetDesc) ||
         targetDesc.includes(itemDesc)
       ) {
@@ -195,9 +259,12 @@ function findMatchingRate(row, rateList = [], activeVendorId = '') {
       score += 25;
     }
 
-    if (score === 0) continue;
+    if (!score) continue;
 
-    const itemVendor = String(item.vendorId || '').trim().toUpperCase();
+    const itemVendor = String(item.vendorId || '')
+      .trim()
+      .toUpperCase();
+
     if (targetVendor && itemVendor && itemVendor === targetVendor) {
       score += 20;
     }
@@ -211,7 +278,12 @@ function findMatchingRate(row, rateList = [], activeVendorId = '') {
   return bestScore >= 25 ? bestMatch : null;
 }
 
-function calculateRowPricing(row, rateList = [], activeVendorId = '', forceLookup = false) {
+function calculateRowPricing(
+  row,
+  rateList = [],
+  activeVendorId = '',
+  forceLookup = false
+) {
   const qty = Number(row.quantity) || 0;
   const currentSource = normalizeRateSource(row.rateSource, row.rate);
   const foamMetrics = calculateFoamMetrics(row);
@@ -223,6 +295,7 @@ function calculateRowPricing(row, rateList = [], activeVendorId = '', forceLooku
 
   if (currentSource !== 'manual' || forceLookup) {
     const matched = findMatchingRate(row, rateList, activeVendorId);
+
     if (matched) {
       effectiveRate = matched.rate;
       nextSource = 'rate-master';
@@ -231,11 +304,17 @@ function calculateRowPricing(row, rateList = [], activeVendorId = '', forceLooku
     }
   }
 
-  const chargeBasisQty = foamMetrics.hasWeight ? foamMetrics.totalWeightKg : qty;
-  const totalPrice = Number((chargeBasisQty * effectiveRate).toFixed(2));
+  const chargeBasisQty = foamMetrics.hasWeight
+    ? foamMetrics.totalWeightKg
+    : qty;
+
+  const totalPrice = Number(
+    (chargeBasisQty * effectiveRate).toFixed(2)
+  );
 
   return {
     ...row,
+    density: row.category === 'Foam' ? row.density || '' : '',
     weightKg: foamMetrics.totalWeightKg,
     rate: effectiveRate,
     rateSource: nextSource,
@@ -247,14 +326,34 @@ function calculateRowPricing(row, rateList = [], activeVendorId = '', forceLooku
 
 function buildSlipImageUrl(img) {
   if (!img) return '';
+
   if (typeof img === 'string') {
-    if (img.startsWith('http') || img.startsWith('/api/uploads/')) return img;
-    return `/api/uploads/${encodeURIComponent(img.replace(/^\/+/, ''))}`;
+    if (
+      img.startsWith('http') ||
+      img.startsWith('/api/uploads/')
+    ) {
+      return img;
+    }
+
+    return `/api/uploads/${encodeURIComponent(
+      img.replace(/^\/+/, '')
+    )}`;
   }
+
   if (img.url) return img.url;
-  if (img.path && String(img.path).startsWith('/api/uploads/')) return img.path;
+
+  if (
+    img.path &&
+    String(img.path).startsWith('/api/uploads/')
+  ) {
+    return img.path;
+  }
+
   const filename = img.filename || img.name || '';
-  return filename ? `/api/uploads/${encodeURIComponent(filename)}` : '';
+
+  return filename
+    ? `/api/uploads/${encodeURIComponent(filename)}`
+    : '';
 }
 
 function normalizeUploadedImage(img) {
@@ -265,7 +364,9 @@ function normalizeUploadedImage(img) {
       url: buildSlipImageUrl(img),
     };
   }
+
   const filename = img?.filename || img?.name || '';
+
   return {
     ...img,
     filename,
@@ -275,6 +376,12 @@ function normalizeUploadedImage(img) {
 }
 
 function normalizeRow(row = {}, idx = 0) {
+  const category = CATEGORY_OPTIONS.includes(
+    String(row.category || '').trim()
+  )
+    ? String(row.category).trim()
+    : 'Foam';
+
   const description = String(
     row.description ??
     row.productDescription ??
@@ -297,14 +404,18 @@ function normalizeRow(row = {}, idx = 0) {
     ''
   ).trim();
 
-  const density = String(
-    row.density ??
-    row.foamDensity ??
-    row.foam_density ??
-    ''
-  )
-    .replace(/[dDpP]$/i, '')
-    .trim();
+  // Density is retained only for Foam products.
+  const density =
+    category === 'Foam'
+      ? String(
+          row.density ??
+          row.foamDensity ??
+          row.foam_density ??
+          ''
+        )
+          .replace(/[dDpP]$/i, '')
+          .trim()
+      : '';
 
   const rawQty =
     row.quantity ??
@@ -353,7 +464,7 @@ function normalizeRow(row = {}, idx = 0) {
       safeDispatched,
       safeQty
     ),
-    category: String(row.category || 'Foam').trim() || 'Foam',
+    category,
     rate: safeRate,
     rateText: row.rateText ? String(row.rateText) : '',
     rateBasis: row.rateBasis ? String(row.rateBasis) : 'per_kg',
@@ -365,6 +476,8 @@ function normalizeRow(row = {}, idx = 0) {
     ocr: row.ocr || null,
     ocrOriginal: null,
     mlMatch: null,
+    mlUserEdited: false,
+    mlUserEditedFields: [],
   };
 }
 
@@ -410,24 +523,30 @@ function collectRowArrays(
 
   if (typeof node === 'string') {
     const parsed = tryParseJsonString(node);
+
     if (parsed !== null) {
       collectRowArrays(parsed, output, depth + 1, visited);
     }
+
     return output;
   }
 
   if (typeof node !== 'object') return output;
   if (visited.has(node)) return output;
+
   visited.add(node);
 
   if (Array.isArray(node)) {
     const validRows = node.filter(looksLikeLineItem);
+
     if (validRows.length > 0) {
       output.push(validRows);
     }
+
     node.forEach((item) => {
       collectRowArrays(item, output, depth + 1, visited);
     });
+
     return output;
   }
 
@@ -436,6 +555,7 @@ function collectRowArrays(
       collectRowArrays(value, output, depth + 1, visited);
     } else if (typeof value === 'string') {
       const parsed = tryParseJsonString(value);
+
       if (parsed !== null) {
         collectRowArrays(parsed, output, depth + 1, visited);
       }
@@ -474,8 +594,10 @@ function parseRowsFromRawText(rawText) {
     const unit = parts[4] || 'Piece';
 
     const parsedQuantity = Number(quantity);
-    if (!description && !size) continue;
-    if (!Number.isFinite(parsedQuantity)) continue;
+
+    if ((!description && !size) || !Number.isFinite(parsedQuantity)) {
+      continue;
+    }
 
     rows.push({
       description,
@@ -497,9 +619,7 @@ function extractRawText(ocrData, resultsList) {
     ocrData?.data?.text ||
     '';
 
-  if (directText) {
-    return String(directText);
-  }
+  if (directText) return String(directText);
 
   return resultsList
     .map((result, idx) => {
@@ -529,15 +649,53 @@ function extractRawRowsFromOcr(ocrData, resultsList, rawText) {
   }
 
   const structuredRows = arrays.flat();
-  if (structuredRows.length > 0) {
-    return structuredRows;
-  }
+
+  if (structuredRows.length > 0) return structuredRows;
 
   return parseRowsFromRawText(rawText);
 }
 
-async function applyMlCorrections(targetRows, activeVendorId, rateList) {
-  if (!Array.isArray(targetRows) || targetRows.length === 0) {
+function getPredictionValue(value) {
+  if (value === undefined || value === null || value === '') {
+    return null;
+  }
+
+  if (typeof value === 'object') {
+    const predictedValue =
+      value.value ??
+      value.suggestion ??
+      value.prediction ??
+      value.corrected ??
+      '';
+
+    if (predictedValue === '') return null;
+
+    return {
+      value: predictedValue,
+      confidence: Number(value.confidence) || 0,
+      source: value.source || '',
+    };
+  }
+
+  return {
+    value,
+    confidence: 0,
+    source: '',
+  };
+}
+
+/*
+ * ML predictions are applied directly to the editable fields.
+ * Original OCR values are retained separately in ocrOriginal.
+ * Automatically applied predictions are NOT marked as verified feedback.
+ */
+async function applyMlCorrections(
+  targetRows,
+  activeVendorId,
+  rateList,
+  authFetch
+) {
+  if (!Array.isArray(targetRows) || !targetRows.length) {
     return targetRows;
   }
 
@@ -554,41 +712,112 @@ async function applyMlCorrections(targetRows, activeVendorId, rateList) {
   }));
 
   try {
-    const res = await fetch('/api/ml/correct', {
+    const res = await authFetch('/api/ml/correct', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         vendorId: activeVendorId || '',
-        rows: withOriginals.map((r) => r.ocrOriginal),
+        rows: withOriginals.map((row) => row.ocrOriginal),
       }),
     });
 
     if (!res.ok) return withOriginals;
 
     const data = await res.json();
-    const preds = Array.isArray(data?.predictions) ? data.predictions : [];
 
-    return withOriginals.map((row, idx) => {
-      const pred = preds[idx];
-      if (!pred) return row;
+    const predictions = Array.isArray(data?.predictions)
+      ? data.predictions
+      : [];
 
-      const updated = {
+    const updatedRows = withOriginals.map((row, index) => {
+      const prediction = predictions[index];
+      if (!prediction) return row;
+
+      const sourcePredictions =
+        prediction.predictions &&
+        typeof prediction.predictions === 'object'
+          ? prediction.predictions
+          : prediction.suggestions &&
+              typeof prediction.suggestions === 'object'
+            ? prediction.suggestions
+            : prediction;
+
+      const updates = {};
+      const appliedFields = [];
+
+      for (const field of ML_FIELDS) {
+        const candidate = getPredictionValue(sourcePredictions[field]);
+        if (!candidate) continue;
+
+        let predictedValue = candidate.value;
+
+        if (field === 'quantity') {
+          predictedValue = Number(predictedValue);
+
+          if (!Number.isFinite(predictedValue) || predictedValue < 0) {
+            continue;
+          }
+        } else if (field === 'unit') {
+          predictedValue = normalizeUnit(predictedValue);
+        } else if (field === 'category') {
+          const matchedCategory = CATEGORY_OPTIONS.find(
+            (category) =>
+              category.toLowerCase() ===
+              String(predictedValue).trim().toLowerCase()
+          );
+
+          if (!matchedCategory) continue;
+          predictedValue = matchedCategory;
+        } else {
+          predictedValue = String(predictedValue).trim();
+          if (!predictedValue) continue;
+        }
+
+        updates[field] = predictedValue;
+        appliedFields.push(field);
+      }
+
+      const finalCategory = updates.category ?? row.category;
+
+      // Density is not applicable to Mattress, Pillow, Cover or Other.
+      if (finalCategory !== 'Foam') {
+        updates.density = '';
+
+        const densityIndex = appliedFields.indexOf('density');
+        if (densityIndex !== -1) {
+          appliedFields.splice(densityIndex, 1);
+        }
+      }
+
+      const updatedRow = {
         ...row,
-        description: pred.description || row.description,
-        size: pred.size || row.size,
-        density: pred.density || row.density,
-        unit: normalizeUnit(pred.unit || row.unit),
-        category: pred.category || row.category,
+        ...updates,
+        category: finalCategory,
+        density:
+          finalCategory === 'Foam'
+            ? updates.density ?? row.density
+            : '',
         mlMatch: {
-          matched: Boolean(pred.matched),
-          source: pred.source || '',
-          confidence: Number(pred.confidence) || 0,
+          matched: Boolean(prediction.matched),
+          source: prediction.source || '',
+          confidence: Number(prediction.confidence) || 0,
+          appliedFields,
         },
       };
 
-      return calculateRowPricing(updated, rateList, activeVendorId, true);
+      return calculateRowPricing(
+        updatedRow,
+        rateList,
+        activeVendorId,
+        appliedFields.some((field) =>
+          ['description', 'size', 'density'].includes(field)
+        )
+      );
     });
-  } catch {
+
+    return updatedRows;
+  } catch (error) {
+    console.warn('ML correction request failed:', error);
     return withOriginals;
   }
 }
@@ -596,29 +825,75 @@ async function applyMlCorrections(targetRows, activeVendorId, rateList) {
 export default function NewOrder() {
   const fileInputRef = useRef(null);
   const cameraInputRef = useRef(null);
-  const { isAdmin } = useAuth();
+  const uploadedImagesRef = useRef([]);
+
+  const { isAdmin, authFetch } = useAuth();
 
   const [vendors, setVendors] = useState([]);
   const [rates, setRates] = useState([]);
   const [vendorId, setVendorId] = useState('');
+
   const [orderDate, setOrderDate] = useState(() =>
     new Date().toISOString().slice(0, 10)
   );
-  const [notes, setNotes] = useState('');
 
+  const [notes, setNotes] = useState('');
   const [files, setFiles] = useState([]);
   const [uploadedImages, setUploadedImages] = useState([]);
   const [ocrResults, setOcrResults] = useState([]);
   const [rows, setRows] = useState([]);
   const [unmatched, setUnmatched] = useState([]);
   const [rawText, setRawText] = useState('');
-  const [openMenuRowId, setOpenMenuRowId] = useState(null);
 
   const [uploading, setUploading] = useState(false);
   const [runningOcr, setRunningOcr] = useState(false);
   const [savingOrder, setSavingOrder] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    uploadedImagesRef.current = uploadedImages;
+  }, [uploadedImages]);
+
+  const deleteTemporaryImages = useCallback(async (images) => {
+    const list = Array.isArray(images) ? images : [];
+
+    await Promise.all(
+      list.map(async (image) => {
+        const id =
+          typeof image === 'string'
+            ? image
+            : image?.filename || image?.gridFsId;
+
+        if (!id) return;
+
+        try {
+          const response = await fetch(
+            `/api/uploads/${encodeURIComponent(id)}`,
+            { method: 'DELETE' }
+          );
+
+          // A committed image must never be force-deleted.
+          if (
+            !response.ok &&
+            response.status !== 404 &&
+            response.status !== 409
+          ) {
+            console.warn(
+              'Temporary image cleanup failed:',
+              id,
+              response.status
+            );
+          }
+        } catch (cleanupError) {
+          console.warn(
+            'Temporary image cleanup request failed:',
+            cleanupError.message
+          );
+        }
+      })
+    );
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -635,6 +910,7 @@ export default function NewOrder() {
 
         if (active) {
           setVendors(list);
+
           if (list.length > 0) {
             setVendorId((prev) =>
               prev || list[0].vendorId || list[0]._id || ''
@@ -656,9 +932,7 @@ export default function NewOrder() {
           ? data
           : data.items || data.rates || [];
 
-        if (active) {
-          setRates(list);
-        }
+        if (active) setRates(list);
       } catch {
         // Ignore initial rate fetch errors.
       }
@@ -672,26 +946,14 @@ export default function NewOrder() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!openMenuRowId) return;
-
-    const handleOutsideClick = () => {
-      setOpenMenuRowId(null);
-    };
-
-    window.addEventListener('click', handleOutsideClick);
-    return () => {
-      window.removeEventListener('click', handleOutsideClick);
-    };
-  }, [openMenuRowId]);
-
-  const selectedVendor = useMemo(() => {
-    return (
+  const selectedVendor = useMemo(
+    () =>
       vendors.find(
-        (v) => String(v.vendorId || v._id) === String(vendorId)
-      ) || null
-    );
-  }, [vendors, vendorId]);
+        (vendor) =>
+          String(vendor.vendorId || vendor._id) === String(vendorId)
+      ) || null,
+    [vendors, vendorId]
+  );
 
   const orderSummary = useMemo(() => {
     const totalQuantity = rows.reduce(
@@ -723,12 +985,8 @@ export default function NewOrder() {
   }, [rows]);
 
   const resetFileInputs = () => {
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-    if (cameraInputRef.current) {
-      cameraInputRef.current.value = '';
-    }
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (cameraInputRef.current) cameraInputRef.current.value = '';
   };
 
   const handleClearFiles = () => {
@@ -738,18 +996,26 @@ export default function NewOrder() {
     resetFileInputs();
   };
 
-  const handleClearForm = () => {
+  const handleClearForm = async () => {
+    if (busy) return;
+
+    const imagesToDelete = [...uploadedImagesRef.current];
+
+    uploadedImagesRef.current = [];
+    setUploadedImages([]);
+
+    await deleteTemporaryImages(imagesToDelete);
+
     setError('');
     setStatusMessage('');
     setOrderDate(new Date().toISOString().slice(0, 10));
     setNotes('');
     setFiles([]);
-    setUploadedImages([]);
     setOcrResults([]);
     setRows([]);
     setUnmatched([]);
     setRawText('');
-    setOpenMenuRowId(null);
+
     resetFileInputs();
   };
 
@@ -758,6 +1024,7 @@ export default function NewOrder() {
     setStatusMessage('');
 
     const picked = Array.from(e.target.files || []);
+
     if (picked.length > MAX_IMAGES) {
       setError(
         `You can upload up to ${MAX_IMAGES} images. Only the first ${MAX_IMAGES} were selected.`
@@ -772,15 +1039,17 @@ export default function NewOrder() {
     setStatusMessage('');
 
     const captured = Array.from(e.target.files || []);
-    if (captured.length === 0) return;
+    if (!captured.length) return;
 
     setFiles((prev) => {
       const merged = [...prev, ...captured];
+
       if (merged.length > MAX_IMAGES) {
         setError(
           `You can upload up to ${MAX_IMAGES} images. Only the first ${MAX_IMAGES} were kept.`
         );
       }
+
       return merged.slice(0, MAX_IMAGES);
     });
 
@@ -798,18 +1067,14 @@ export default function NewOrder() {
 
       let res = await fetch('/api/ocr/process', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: payload,
       });
 
       if (res.status === 404) {
         res = await fetch('/api/ocr', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: payload,
         });
       }
@@ -836,15 +1101,28 @@ export default function NewOrder() {
     setStatusMessage('');
 
     const batchFiles = files.slice(0, MAX_IMAGES);
-    if (batchFiles.length === 0) {
+
+    if (!batchFiles.length) {
       setError('Please select or capture at least one slip image first.');
       return;
     }
 
     setUploading(true);
 
+    let newUploadImages = [];
+
     try {
+      const previousImages = [...uploadedImagesRef.current];
+
+      uploadedImagesRef.current = [];
+      setUploadedImages([]);
+
+      if (previousImages.length) {
+        await deleteTemporaryImages(previousImages);
+      }
+
       const formData = new FormData();
+
       batchFiles.forEach((file) => {
         formData.append('files', file);
       });
@@ -876,28 +1154,33 @@ export default function NewOrder() {
 
       const filenames =
         Array.isArray(uploadData.filenames) &&
-          uploadData.filenames.length > 0
+        uploadData.filenames.length > 0
           ? uploadData.filenames
-          : normalizedImages.map((img) => img.filename).filter(Boolean);
+          : normalizedImages
+              .map((image) => image.filename)
+              .filter(Boolean);
 
-      if (filenames.length === 0) {
+      if (!filenames.length) {
         throw new Error(
           'Upload completed but no filenames were returned by the server.'
         );
       }
 
-      const finalImages =
+      newUploadImages =
         normalizedImages.length > 0
           ? normalizedImages
           : filenames.map(normalizeUploadedImage);
 
-      setUploadedImages(finalImages);
+      uploadedImagesRef.current = newUploadImages;
+      setUploadedImages(newUploadImages);
 
-      const dupWarning = finalImages.find((img) => img.duplicate);
+      const duplicateWarning = newUploadImages.find(
+        (image) => image.duplicate
+      );
 
-      if (dupWarning?.duplicate?.orderId) {
+      if (duplicateWarning?.duplicate?.orderId) {
         setStatusMessage(
-          `Uploaded ${filenames.length} image(s). A matching slip already exists in order ${dupWarning.duplicate.orderId}.`
+          `Uploaded ${filenames.length} image(s). A matching slip already exists in order ${duplicateWarning.duplicate.orderId}.`
         );
       } else {
         setStatusMessage(
@@ -919,6 +1202,7 @@ export default function NewOrder() {
       setOcrResults(resultsList);
 
       const combinedRawText = extractRawText(ocrData, resultsList);
+
       const rawRows = extractRawRowsFromOcr(
         ocrData,
         resultsList,
@@ -937,28 +1221,38 @@ export default function NewOrder() {
       const combinedUnmatched = Array.isArray(ocrData.unmatched)
         ? ocrData.unmatched
         : resultsList.flatMap((result) =>
-          Array.isArray(result.unmatched) ? result.unmatched : []
-        );
+            Array.isArray(result.unmatched)
+              ? result.unmatched
+              : []
+          );
 
       setRawText(combinedRawText);
-      const enrichedRows = await applyMlCorrections(
+
+      const correctedRows = await applyMlCorrections(
         combinedRows,
         vendorId,
-        rates
+        rates,
+        authFetch
       );
-      setRows(enrichedRows);
+
+      setRows(correctedRows);
       setUnmatched(combinedUnmatched);
 
       setStatusMessage(
-        `OCR completed: ${combinedRows.length} item row(s) extracted across ${filenames.length} image(s).`
+        `OCR completed: ${correctedRows.length} item row(s) extracted across ${filenames.length} image(s).`
       );
 
-      if (combinedRows.length === 0) {
-        setError(
-          'OCR completed, but no editable rows were detected.'
-        );
+      if (!correctedRows.length) {
+        setError('OCR completed, but no editable rows were detected.');
       }
     } catch (err) {
+      if (newUploadImages.length) {
+        await deleteTemporaryImages(newUploadImages);
+      }
+
+      uploadedImagesRef.current = [];
+      setUploadedImages([]);
+
       setError(err.message || 'Failed to upload or process slip images.');
     } finally {
       setUploading(false);
@@ -970,6 +1264,14 @@ export default function NewOrder() {
     setRows((prev) =>
       prev.map((row) => {
         if (row.id !== id) return row;
+
+        const learningField = ML_FIELDS.includes(field);
+
+        const mlUserEditedFields = learningField
+          ? [...new Set([...(row.mlUserEditedFields || []), field])]
+          : row.mlUserEditedFields || [];
+
+        const mlUserEdited = mlUserEditedFields.length > 0;
 
         if (
           field === 'quantity' ||
@@ -997,6 +1299,8 @@ export default function NewOrder() {
           const updated = {
             ...row,
             [field]: safeNum,
+            mlUserEdited,
+            mlUserEditedFields,
             dispatchedQty: nextDispatched,
             deliveryStatus: normalizeDeliveryStatus(
               '',
@@ -1017,11 +1321,29 @@ export default function NewOrder() {
           );
         }
 
+        // Category change: clear density for every non-Foam category.
+        if (field === 'category') {
+          return calculateRowPricing(
+            {
+              ...row,
+              category: value,
+              density: value === 'Foam' ? row.density : '',
+              mlUserEdited,
+              mlUserEditedFields,
+            },
+            rates,
+            vendorId,
+            true
+          );
+        }
+
         if (field === 'unit') {
           return calculateRowPricing(
             {
               ...row,
               unit: normalizeUnit(value),
+              mlUserEdited,
+              mlUserEditedFields,
             },
             rates,
             vendorId,
@@ -1038,6 +1360,8 @@ export default function NewOrder() {
             {
               ...row,
               [field]: value,
+              mlUserEdited,
+              mlUserEditedFields,
             },
             rates,
             vendorId,
@@ -1048,6 +1372,8 @@ export default function NewOrder() {
         return {
           ...row,
           [field]: value,
+          mlUserEdited,
+          mlUserEditedFields,
         };
       })
     );
@@ -1081,7 +1407,6 @@ export default function NewOrder() {
 
   const handleRemoveRow = (id) => {
     setRows((prev) => prev.filter((row) => row.id !== id));
-    setOpenMenuRowId((prev) => (prev === id ? null : prev));
   };
 
   const handleSaveOrder = async (e) => {
@@ -1097,26 +1422,40 @@ export default function NewOrder() {
           Number(row.quantity) > 0
       )
       .map((row) => {
-        const enriched = calculateRowPricing(row, rates, vendorId, false);
+        const enriched = calculateRowPricing(
+          row,
+          rates,
+          vendorId,
+          false
+        );
+
         const quantity = Number(enriched.quantity) || 0;
         const rate = Number(enriched.rate) || 0;
         const dispatchedQty = Number(enriched.dispatchedQty) || 0;
         const unit = normalizeUnit(enriched.unit);
+
         const deliveryStatus = normalizeDeliveryStatus(
           enriched.deliveryStatus,
           dispatchedQty,
           quantity
         );
 
+        const category = String(
+          enriched.category || 'Foam'
+        ).trim();
+
         return {
           description: String(enriched.description || '').trim(),
           size: String(enriched.size || '').trim(),
-          density: String(enriched.density || '').trim(),
+          density:
+            category === 'Foam'
+              ? String(enriched.density || '').trim()
+              : '',
           quantity,
           dispatchedQty,
           unit,
           deliveryStatus,
-          category: String(enriched.category || 'Foam').trim(),
+          category,
           rate,
           rateText: enriched.rateText || '',
           rateBasis: enriched.rateBasis || 'per_kg',
@@ -1125,11 +1464,11 @@ export default function NewOrder() {
           rateRef: enriched.rateRef || null,
           rateSource: normalizeRateSource(enriched.rateSource, rate),
           flags: Array.isArray(enriched.flags) ? enriched.flags : [],
-          ocr: enriched.ocr || undefined,
+          ocr: enriched.ocrOriginal || enriched.ocr || undefined,
         };
       });
 
-    if (validProducts.length === 0) {
+    if (!validProducts.length) {
       setError('Add or extract at least one product row before saving.');
       return;
     }
@@ -1137,6 +1476,8 @@ export default function NewOrder() {
     setSavingOrder(true);
 
     try {
+      const imagesForOrder = [...uploadedImagesRef.current];
+
       const payload = {
         vendorId: vendorId || undefined,
         vendorName:
@@ -1146,7 +1487,7 @@ export default function NewOrder() {
         orderDate,
         notes: notes.trim(),
         products: validProducts,
-        images: uploadedImages.map((img, idx) => ({
+        images: imagesForOrder.map((img, idx) => ({
           filename: img.filename,
           originalName: img.originalName || img.filename,
           mimeType: img.mimeType || 'image/jpeg',
@@ -1154,6 +1495,7 @@ export default function NewOrder() {
           fingerprint:
             String(img.fingerprint || '').trim() ||
             `${String(img.filename || 'slip').trim()}-${idx}-${Date.now()}`,
+          uploadedAt: img.uploadedAt || new Date(),
           url: buildSlipImageUrl(img),
         })),
         ocrRawText: rawText,
@@ -1161,9 +1503,7 @@ export default function NewOrder() {
 
       const res = await fetch('/api/orders', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
 
@@ -1177,31 +1517,69 @@ export default function NewOrder() {
         );
       }
 
+      // Only fields manually edited by the user are sent as ML feedback.
       const correctedPairs = rows
-        .filter((r) => r.ocrOriginal)
-        .filter((r) => {
-          const orig = r.ocrOriginal;
-          return (
-            String(orig.description).trim() !== String(r.description).trim() ||
-            String(orig.size).trim() !== String(r.size).trim() ||
-            String(orig.density).trim() !== String(r.density).trim() ||
-            String(orig.unit).trim() !== String(r.unit).trim()
-          );
+        .filter(
+          (row) =>
+            row.ocrOriginal &&
+            Array.isArray(row.mlUserEditedFields) &&
+            row.mlUserEditedFields.length > 0
+        )
+        .map((row) => {
+          const original = row.ocrOriginal;
+          const edited = new Set(row.mlUserEditedFields);
+
+          const raw = {
+            description: String(original.description || '').trim(),
+            size: String(original.size || '').trim(),
+            density: String(original.density || '').trim(),
+            quantity: Number(original.quantity) || 1,
+            unit: normalizeUnit(original.unit),
+            category: String(original.category || 'Foam').trim(),
+          };
+
+          const corrected = {
+            description: edited.has('description')
+              ? String(row.description || '').trim()
+              : raw.description,
+            size: edited.has('size')
+              ? String(row.size || '').trim()
+              : raw.size,
+            density:
+              row.category === 'Foam' && edited.has('density')
+                ? String(row.density || '').trim()
+                : row.category === 'Foam'
+                  ? raw.density
+                  : '',
+            quantity: edited.has('quantity')
+              ? Number(row.quantity) || 1
+              : raw.quantity,
+            unit: edited.has('unit')
+              ? normalizeUnit(row.unit)
+              : raw.unit,
+            category: edited.has('category')
+              ? String(row.category || 'Foam').trim()
+              : raw.category,
+          };
+
+          return { raw, corrected };
         })
-        .map((r) => ({
-          raw: r.ocrOriginal,
-          corrected: {
-            description: String(r.description || '').trim(),
-            size: String(r.size || '').trim(),
-            density: String(r.density || '').trim(),
-            quantity: Number(r.quantity) || 1,
-            unit: normalizeUnit(r.unit),
-            category: String(r.category || 'Foam').trim(),
-          },
-        }));
+        .filter(({ raw, corrected }) =>
+          ML_FIELDS.some((field) => {
+            if (field === 'quantity') {
+              return raw.quantity !== corrected.quantity;
+            }
+
+            if (field === 'unit') {
+              return raw.unit !== corrected.unit;
+            }
+
+            return raw[field] !== corrected[field];
+          })
+        );
 
       if (correctedPairs.length > 0) {
-        fetch('/api/ml/feedback', {
+        authFetch('/api/ml/feedback', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1217,26 +1595,38 @@ export default function NewOrder() {
         data._id ||
         'saved';
 
+      // The backend should mark the images committed when the order saves.
+      uploadedImagesRef.current = [];
+      setUploadedImages([]);
+
       setStatusMessage(`Order ${createdId} saved successfully.`);
 
       setRows([]);
       setUnmatched([]);
       setRawText('');
       setOcrResults([]);
-      setUploadedImages([]);
       setFiles([]);
       setNotes('');
 
       resetFileInputs();
     } catch (err) {
-      setError(err.message || 'Error saving order.');
+      const imagesToDelete = [...uploadedImagesRef.current];
+
+      uploadedImagesRef.current = [];
+      setUploadedImages([]);
+
+      await deleteTemporaryImages(imagesToDelete);
+
+      setError(
+        `${err.message || 'Error saving order.'} Temporary uploaded images have been cleaned up where they were not attached to a saved order.`
+      );
     } finally {
       setSavingOrder(false);
     }
   };
 
   const busy = uploading || runningOcr || savingOrder;
-  const colSpanCount = isAdmin ? 10 : 6;
+
   const hasDraftData =
     rows.length > 0 ||
     files.length > 0 ||
@@ -1245,29 +1635,29 @@ export default function NewOrder() {
     notes.trim().length > 0;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5 p-3.5 pb-24 sm:p-6 lg:pb-6 overflow-x-hidden">
+    <div className="mx-auto max-w-7xl space-y-5 overflow-x-hidden p-3.5 pb-24 sm:p-6 lg:pb-6">
+      {/* Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900">
             New Order
           </h1>
 
-          <p className="text-xs sm:text-sm text-slate-500">
-            Upload up to {MAX_IMAGES} foam slip images, extract items
-            with OCR, review weight &amp; rates, and save.
+          <p className="text-xs text-slate-500 sm:text-sm">
+            Upload up to {MAX_IMAGES} slip images, extract items with OCR,
+            review categories, weight and rates, and save.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 sm:gap-4">
-          <div className="text-left sm:text-right text-xs sm:text-sm text-slate-700">
+          <div className="text-left text-xs text-slate-700 sm:text-right sm:text-sm">
             <div>
-              Total Qty:{' '}
-              <strong>{orderSummary.totalQuantity}</strong>
+              Total Qty: <strong>{orderSummary.totalQuantity}</strong>
+
               {isAdmin && (
                 <>
                   {' | '}
-                  Wt:{' '}
-                  <strong>{orderSummary.totalWeightKg} kg</strong>
+                  Wt: <strong>{orderSummary.totalWeightKg} kg</strong>
                   {' | '}
                   Dispatched:{' '}
                   <strong>{orderSummary.totalDispatchedQuantity}</strong>
@@ -1307,7 +1697,8 @@ export default function NewOrder() {
       )}
 
       <form onSubmit={handleSaveOrder} className="space-y-5 sm:space-y-6">
-        <div className="grid gap-3.5 sm:gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-3">
+        {/* Order Details */}
+        <div className="grid gap-3.5 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-3 sm:gap-4">
           <div>
             <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
               Vendor
@@ -1319,9 +1710,9 @@ export default function NewOrder() {
                 onChange={(e) => setVendorId(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
               >
-                {vendors.map((v) => {
-                  const val = v.vendorId || v._id;
-                  const label = v.vendorName || v.name || val;
+                {vendors.map((vendor) => {
+                  const val = vendor.vendorId || vendor._id;
+                  const label = vendor.vendorName || vendor.name || val;
 
                   return (
                     <option key={val} value={val}>
@@ -1369,8 +1760,9 @@ export default function NewOrder() {
           </div>
         </div>
 
+        {/* Slip Images */}
         <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
             <div>
               <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-700">
                 Slip Images (Max {MAX_IMAGES})
@@ -1378,6 +1770,8 @@ export default function NewOrder() {
 
               <p className="text-xs text-slate-500">
                 {files.length} file(s) selected
+                {uploadedImages.length > 0 &&
+                  ` · ${uploadedImages.length} temporary upload(s)`}
               </p>
             </div>
 
@@ -1388,7 +1782,7 @@ export default function NewOrder() {
                 accept="image/jpeg,image/png,image/webp,image/*"
                 multiple
                 onChange={handleFileChange}
-                className="w-full sm:w-auto text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 py-2 file:text-xs file:font-semibold file:text-slate-700 hover:file:bg-slate-200"
+                className="w-full py-2 text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-slate-700 hover:file:bg-slate-200 sm:w-auto"
               />
 
               <input
@@ -1404,7 +1798,7 @@ export default function NewOrder() {
                 type="button"
                 disabled={busy || files.length >= MAX_IMAGES}
                 onClick={() => cameraInputRef.current?.click()}
-                className="flex-1 sm:flex-initial rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex-1 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-initial"
               >
                 Take Photo
               </button>
@@ -1424,7 +1818,7 @@ export default function NewOrder() {
                 type="button"
                 disabled={busy || files.length === 0}
                 onClick={handleUploadAndOcr}
-                className="flex-1 sm:flex-initial rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex-1 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-initial"
               >
                 {uploading
                   ? 'Uploading...'
@@ -1440,7 +1834,7 @@ export default function NewOrder() {
               {files.map((file, idx) => (
                 <span
                   key={`${file.name}-${idx}`}
-                  className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700 break-all"
+                  className="break-all rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700"
                 >
                   {file.name}
                 </span>
@@ -1449,6 +1843,7 @@ export default function NewOrder() {
           )}
         </div>
 
+        {/* OCR Results and Order Items */}
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
           <div className="min-w-0">
             <OcrResultPanel
@@ -1460,35 +1855,43 @@ export default function NewOrder() {
 
           <div className="min-w-0 space-y-3.5 rounded-xl border border-slate-200 bg-white p-4">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-700">
-                Order Line Items ({rows.length})
-              </h2>
+              <div>
+                <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-700">
+                  Order Line Items ({rows.length})
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  ML corrections are filled directly into the fields.
+                </p>
+              </div>
 
               <button
                 type="button"
                 onClick={handleAddRow}
-                className="shrink-0 rounded-lg bg-slate-900 lg:bg-white px-3.5 py-2 lg:py-1.5 text-xs font-semibold text-white lg:text-slate-700 lg:border lg:border-slate-300 hover:bg-slate-800 lg:hover:bg-slate-50"
+                disabled={busy}
+                className="shrink-0 rounded-lg border border-slate-300 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 lg:bg-white lg:py-2 lg:text-slate-700"
               >
                 + Add Row
               </button>
             </div>
 
-            {/* Mobile Card Entry (< lg) */}
-            <div className="lg:hidden space-y-3">
+            {/* Mobile Product Cards */}
+            <div className="space-y-3 lg:hidden">
               {rows.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-200 px-4 py-8 text-center text-xs text-slate-400">
-                  No rows yet. Tap <strong>+ Add Row</strong> to enter an item or upload a slip to run OCR.
+                  No rows yet. Tap <strong>+ Add Row</strong> to enter an
+                  item or upload a slip to run OCR.
                 </div>
               ) : (
                 rows.map((row, idx) => (
                   <div
                     key={row.id}
-                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-3"
+                    className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
                         Item #{idx + 1}
                       </span>
+
                       <button
                         type="button"
                         onClick={() => handleRemoveRow(row.id)}
@@ -1502,22 +1905,58 @@ export default function NewOrder() {
                       <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-600">
                         Description
                       </label>
+
                       <input
                         type="text"
                         value={row.description}
                         onChange={(e) =>
-                          handleRowChange(row.id, 'description', e.target.value)
+                          handleRowChange(
+                            row.id,
+                            'description',
+                            e.target.value
+                          )
                         }
                         placeholder="e.g. Dura Bond Plus, Euro 40..."
                         className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                       />
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-600">
+                        Category
+                      </label>
+
+                      <select
+                        value={row.category}
+                        onChange={(e) =>
+                          handleRowChange(
+                            row.id,
+                            'category',
+                            e.target.value
+                          )
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                      >
+                        {CATEGORY_OPTIONS.map((category) => (
+                          <option key={category} value={category}>
+                            {category}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div
+                      className={
+                        row.category === 'Foam'
+                          ? 'grid grid-cols-2 gap-2.5'
+                          : 'grid grid-cols-1 gap-2.5'
+                      }
+                    >
                       <div>
                         <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-600">
                           Size
                         </label>
+
                         <input
                           type="text"
                           value={row.size}
@@ -1529,20 +1968,27 @@ export default function NewOrder() {
                         />
                       </div>
 
-                      <div>
-                        <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-600">
-                          Density
-                        </label>
-                        <input
-                          type="text"
-                          value={row.density}
-                          onChange={(e) =>
-                            handleRowChange(row.id, 'density', e.target.value)
-                          }
-                          placeholder="e.g. 40"
-                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-                        />
-                      </div>
+                      {row.category === 'Foam' && (
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-600">
+                            Density
+                          </label>
+
+                          <input
+                            type="text"
+                            value={row.density}
+                            onChange={(e) =>
+                              handleRowChange(
+                                row.id,
+                                'density',
+                                e.target.value
+                              )
+                            }
+                            placeholder="e.g. 40"
+                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-2 gap-2.5">
@@ -1550,12 +1996,18 @@ export default function NewOrder() {
                         <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-600">
                           Qty
                         </label>
+
                         <input
                           type="number"
+                          min="0"
                           step="any"
                           value={row.quantity}
                           onChange={(e) =>
-                            handleRowChange(row.id, 'quantity', e.target.value)
+                            handleRowChange(
+                              row.id,
+                              'quantity',
+                              e.target.value
+                            )
                           }
                           className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                         />
@@ -1565,6 +2017,7 @@ export default function NewOrder() {
                         <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-600">
                           Unit
                         </label>
+
                         <select
                           value={row.unit}
                           onChange={(e) =>
@@ -1581,14 +2034,16 @@ export default function NewOrder() {
                     </div>
 
                     {isAdmin && (
-                      <div className="space-y-2.5 pt-2 border-t border-slate-200/80">
+                      <div className="space-y-2.5 border-t border-slate-200/80 pt-2">
                         <div className="grid grid-cols-2 gap-2.5">
                           <div>
                             <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-600">
                               Dispatched Qty
                             </label>
+
                             <input
                               type="number"
+                              min="0"
                               step="any"
                               value={row.dispatchedQty}
                               onChange={(e) =>
@@ -1606,12 +2061,18 @@ export default function NewOrder() {
                             <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-600">
                               Rate (₹)
                             </label>
+
                             <input
                               type="number"
+                              min="0"
                               step="any"
                               value={row.rate}
                               onChange={(e) =>
-                                handleRowChange(row.id, 'rate', e.target.value)
+                                handleRowChange(
+                                  row.id,
+                                  'rate',
+                                  e.target.value
+                                )
                               }
                               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                             />
@@ -1620,10 +2081,17 @@ export default function NewOrder() {
 
                         <div className="flex items-center justify-between text-xs text-slate-700">
                           <span>
-                            Wt: <strong>{Number(row.weightKg || 0).toFixed(2)} kg</strong>
+                            Wt:{' '}
+                            <strong>
+                              {Number(row.weightKg || 0).toFixed(2)} kg
+                            </strong>
                           </span>
+
                           <span>
-                            Total: <strong>₹{Number(row.totalPrice || 0).toFixed(2)}</strong>
+                            Total:{' '}
+                            <strong>
+                              ₹{Number(row.totalPrice || 0).toFixed(2)}
+                            </strong>
                           </span>
                         </div>
                       </div>
@@ -1633,178 +2101,255 @@ export default function NewOrder() {
               )}
             </div>
 
-            {/* Desktop Table (>= lg) */}
-            <div className="hidden lg:block overflow-x-auto">
-              <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600">
-                  <tr>
-                    <th className="w-8 px-1.5 py-2" />
-                    <th className="px-1.5 py-2 font-semibold">Description</th>
-                    <th className="px-1.5 py-2 font-semibold">Size</th>
-                    <th className="px-1.5 py-2 font-semibold">Density</th>
-                    <th className="px-1.5 py-2 font-semibold">Qty</th>
-                    <th className="px-1.5 py-2 font-semibold">Unit</th>
-                    {isAdmin && (
-                      <>
-                        <th className="px-1.5 py-2 font-semibold">Wt (kg)</th>
-                        <th className="px-1.5 py-2 font-semibold">Disp.</th>
-                        <th className="px-1.5 py-2 font-semibold">Rate (₹)</th>
-                        <th className="px-1.5 py-2 font-semibold">Total (₹)</th>
-                      </>
-                    )}
-                  </tr>
-                </thead>
+            {/* Desktop Product Cards */}
+            <div className="hidden space-y-4 lg:block">
+              {rows.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 px-6 py-12 text-center text-sm text-slate-400">
+                  No products added yet. Upload a slip and run OCR, or click
+                  Add Row.
+                </div>
+              ) : (
+                rows.map((row, idx) => (
+                  <div
+                    key={row.id}
+                    className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
+                  >
+                    {/* Product Card Header */}
+                    <div className="mb-5 flex items-center justify-between border-b border-slate-100 pb-3">
+                      <div className="flex items-center gap-3">
+                        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-sm font-bold text-white">
+                          {idx + 1}
+                        </span>
 
-                <tbody className="divide-y divide-slate-100">
-                  {rows.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={colSpanCount}
-                        className="px-3 py-6 text-center text-slate-400"
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-800">
+                            Product {idx + 1}
+                          </h3>
+                          <p className="text-xs text-slate-400">
+                            Order line item
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveRow(row.id)}
+                        className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50"
                       >
-                        No rows yet. Upload slip images and click
-                        {' '}Upload & Run OCR, or click Add Row.
-                      </td>
-                    </tr>
-                  ) : (
-                    rows.map((row) => (
-                      <tr key={row.id} className="align-top">
-                        <td className="relative px-1.5 py-1.5">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
+                        Delete Item
+                      </button>
+                    </div>
 
-                              setOpenMenuRowId((prev) =>
-                                prev === row.id ? null : row.id
-                              );
-                            }}
-                            aria-label="Row actions"
-                            className="rounded px-1.5 py-1 font-bold text-slate-600 hover:bg-slate-100"
-                          >
-                            ⋮
-                          </button>
+                    {/* Main Product Fields */}
+                    <div className="grid grid-cols-12 gap-4">
+                      <div className="col-span-12">
+                        <label className="mb-1.5 block text-xs font-semibold text-slate-600">
+                          Product Description
+                        </label>
 
-                          {openMenuRowId === row.id && (
-                            <div
-                              onClick={(e) => e.stopPropagation()}
-                              className="absolute left-1.5 z-20 mt-1 w-28 rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
-                            >
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveRow(row.id)}
-                                className="block w-full px-3 py-1.5 text-left text-xs font-medium text-red-600 hover:bg-red-50"
-                              >
-                                Delete
-                              </button>
-                            </div>
-                          )}
-                        </td>
+                        <input
+                          type="text"
+                          value={row.description}
+                          onChange={(e) =>
+                            handleRowChange(
+                              row.id,
+                              'description',
+                              e.target.value
+                            )
+                          }
+                          placeholder="Enter product description"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none transition focus:border-slate-500 focus:ring-2 focus:ring-slate-100"
+                        />
+                      </div>
 
-                        <td className="px-1.5 py-1.5">
-                          <input
-                            type="text"
-                            value={row.description}
-                            onChange={(e) =>
-                              handleRowChange(row.id, 'description', e.target.value)
-                            }
-                            className="w-36 rounded border border-slate-300 px-2 py-1"
-                          />
-                        </td>
+                      <div className="col-span-3">
+                        <label className="mb-1.5 block text-xs font-semibold text-slate-600">
+                          Category
+                        </label>
 
-                        <td className="px-1.5 py-1.5">
-                          <input
-                            type="text"
-                            value={row.size}
-                            onChange={(e) =>
-                              handleRowChange(row.id, 'size', e.target.value)
-                            }
-                            className="w-24 rounded border border-slate-300 px-1.5 py-1"
-                          />
-                        </td>
+                        <select
+                          value={row.category}
+                          onChange={(e) =>
+                            handleRowChange(
+                              row.id,
+                              'category',
+                              e.target.value
+                            )
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-slate-500"
+                        >
+                          {CATEGORY_OPTIONS.map((category) => (
+                            <option key={category} value={category}>
+                              {category}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
 
-                        <td className="px-1.5 py-1.5">
+                      <div
+                        className={
+                          row.category === 'Foam'
+                            ? 'col-span-3'
+                            : 'col-span-5'
+                        }
+                      >
+                        <label className="mb-1.5 block text-xs font-semibold text-slate-600">
+                          Dimensions / Size
+                        </label>
+
+                        <input
+                          type="text"
+                          value={row.size}
+                          onChange={(e) =>
+                            handleRowChange(row.id, 'size', e.target.value)
+                          }
+                          placeholder="72x35x5"
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-slate-500"
+                        />
+                      </div>
+
+                      {row.category === 'Foam' && (
+                        <div className="col-span-2">
+                          <label className="mb-1.5 block text-xs font-semibold text-slate-600">
+                            Density
+                          </label>
+
                           <input
                             type="text"
                             value={row.density}
                             onChange={(e) =>
-                              handleRowChange(row.id, 'density', e.target.value)
+                              handleRowChange(
+                                row.id,
+                                'density',
+                                e.target.value
+                              )
                             }
-                            className="w-14 rounded border border-slate-300 px-1.5 py-1"
+                            placeholder="40P"
+                            className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-slate-500"
                           />
-                        </td>
+                        </div>
+                      )}
 
-                        <td className="px-1.5 py-1.5">
-                          <input
-                            type="number"
-                            step="any"
-                            value={row.quantity}
-                            onChange={(e) =>
-                              handleRowChange(row.id, 'quantity', e.target.value)
-                            }
-                            className="w-14 rounded border border-slate-300 px-1.5 py-1"
-                          />
-                        </td>
+                      <div className="col-span-2">
+                        <label className="mb-1.5 block text-xs font-semibold text-slate-600">
+                          Quantity
+                        </label>
 
-                        <td className="px-1.5 py-1.5">
-                          <input
-                            type="text"
-                            value={row.unit}
-                            onChange={(e) =>
-                              handleRowChange(row.id, 'unit', e.target.value)
-                            }
-                            className="w-16 rounded border border-slate-300 px-1.5 py-1"
-                          />
-                        </td>
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={row.quantity}
+                          onChange={(e) =>
+                            handleRowChange(
+                              row.id,
+                              'quantity',
+                              e.target.value
+                            )
+                          }
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-slate-500"
+                        />
+                      </div>
 
-                        {isAdmin && (
-                          <>
-                            <td className="whitespace-nowrap px-1.5 py-1.5 text-slate-700">
-                              {Number(row.weightKg || 0).toFixed(2)}
-                            </td>
+                      <div className="col-span-2">
+                        <label className="mb-1.5 block text-xs font-semibold text-slate-600">
+                          Unit
+                        </label>
 
-                            <td className="px-1.5 py-1.5">
-                              <input
-                                type="number"
-                                step="any"
-                                value={row.dispatchedQty}
-                                onChange={(e) =>
-                                  handleRowChange(
-                                    row.id,
-                                    'dispatchedQty',
-                                    e.target.value
-                                  )
-                                }
-                                className="w-14 rounded border border-slate-300 px-1.5 py-1"
-                              />
-                            </td>
+                        <select
+                          value={row.unit}
+                          onChange={(e) =>
+                            handleRowChange(row.id, 'unit', e.target.value)
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-slate-500"
+                        >
+                          <option value="Piece">Piece</option>
+                          <option value="Bundle">Bundle</option>
+                          <option value="Box">Box</option>
+                          <option value="Roll">Roll</option>
+                        </select>
+                      </div>
+                    </div>
 
-                            <td className="px-1.5 py-1.5">
-                              <input
-                                type="number"
-                                step="any"
-                                value={row.rate}
-                                onChange={(e) =>
-                                  handleRowChange(row.id, 'rate', e.target.value)
-                                }
-                                className="w-16 rounded border border-slate-300 px-1.5 py-1"
-                              />
-                            </td>
+                    {/* Admin Pricing and Dispatch Fields */}
+                    {isAdmin && (
+                      <div className="mt-5 rounded-lg bg-slate-50 p-4">
+                        <div className="mb-3 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          Pricing & Dispatch
+                        </div>
 
-                            <td className="whitespace-nowrap px-1.5 py-1.5 font-semibold text-slate-800">
+                        <div className="grid grid-cols-4 gap-4">
+                          <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-slate-600">
+                              Weight (kg)
+                            </label>
+
+                            <div className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800">
+                              {Number(row.weightKg || 0).toFixed(2)} kg
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-slate-600">
+                              Dispatched Qty
+                            </label>
+
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={row.dispatchedQty}
+                              onChange={(e) =>
+                                handleRowChange(
+                                  row.id,
+                                  'dispatchedQty',
+                                  e.target.value
+                                )
+                              }
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-slate-500"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-slate-600">
+                              Rate (₹)
+                            </label>
+
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={row.rate}
+                              onChange={(e) =>
+                                handleRowChange(
+                                  row.id,
+                                  'rate',
+                                  e.target.value
+                                )
+                              }
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-slate-500"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-slate-600">
+                              Total Amount
+                            </label>
+
+                            <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2.5 text-sm font-bold text-emerald-700">
                               ₹{Number(row.totalPrice || 0).toFixed(2)}
-                            </td>
-                          </>
-                        )}
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
 
             {/* Desktop Save / Cancel Footer */}
-            <div className="hidden lg:flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">
+            <div className="hidden flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3 lg:flex">
               <button
                 type="button"
                 disabled={busy || !hasDraftData}
@@ -1825,8 +2370,8 @@ export default function NewOrder() {
           </div>
         </div>
 
-        {/* Mobile Sticky Action Bar (< lg) */}
-        <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur px-3.5 py-2.5 flex items-center gap-2 shadow-lg">
+        {/* Mobile Sticky Action Bar */}
+        <div className="fixed inset-x-0 bottom-0 z-30 flex items-center gap-2 border-t border-slate-200 bg-white/95 px-3.5 py-2.5 shadow-lg backdrop-blur lg:hidden">
           <button
             type="button"
             disabled={busy}

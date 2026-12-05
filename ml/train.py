@@ -1,69 +1,198 @@
+
 import json
 import os
 from collections import Counter
+
 import joblib
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import classification_report
 
-DATA_PATH = os.path.join("data", "training_items.json")
 
-with open(DATA_PATH, "r", encoding="utf-8") as f:
-    records = json.load(f)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_FILE = os.path.join(BASE_DIR, "data", "training_items.json")
+MODEL_DIR = os.path.join(BASE_DIR, "models")
 
-print(f"Loaded {len(records)} training items.")
-print("Category distribution:", dict(Counter(r["category"] for r in records)))
-print("Unit distribution:", dict(Counter(r["unit"] for r in records)))
+FIELDS = [
+    "description",
+    "size",
+    "density",
+    "quantity",
+    "unit",
+    "category",
+]
 
-X = [f"{r['vendorId']} {r['text']}".strip() for r in records]
-y_cat = [r["category"] for r in records]
-y_unit = [r["unit"] for r in records]
+os.makedirs(MODEL_DIR, exist_ok=True)
 
-def train_classifier(X_data, y_data, label_name):
-    counts = Counter(y_data)
-    can_stratify = len(counts) > 1 and min(counts.values()) >= 2
 
-    if len(X_data) >= 10 and len(counts) > 1:
-        X_train, X_test, y_train, y_test = train_test_split(
-            X_data,
-            y_data,
-            test_size=0.2,
-            random_state=42,
-            stratify=y_data if can_stratify else None,
+def load_training_data():
+    if not os.path.exists(DATA_FILE):
+        raise FileNotFoundError(
+            f"Training data not found: {DATA_FILE}"
         )
-    else:
-        X_train, X_test, y_train, y_test = X_data, X_data, y_data, y_data
 
-    pipeline = Pipeline([
-        ("tfidf", TfidfVectorizer(ngram_range=(1, 2), min_df=1, sublinear_tf=True)),
-        ("clf", LogisticRegression(max_iter=1000, class_weight="balanced")),
+    with open(DATA_FILE, "r", encoding="utf-8") as file:
+        records = json.load(file)
+
+    if not isinstance(records, list):
+        raise ValueError("Training data must contain a JSON list.")
+
+    return records
+
+
+def build_text(item):
+    """
+    Use original OCR values as model inputs.
+    Never include corrected target values in the input.
+    """
+    original = item.get("original") or {}
+
+    parts = [
+        original.get("description", ""),
+        original.get("size", ""),
+        original.get("density", ""),
+        original.get("quantity", ""),
+        original.get("unit", ""),
+        item.get("vendorId", ""),
+    ]
+
+    return " ".join(
+        str(value).strip()
+        for value in parts
+        if value is not None and str(value).strip()
+    )
+
+
+def remove_old_model(field):
+    model_path = os.path.join(
+        MODEL_DIR,
+        f"{field}_model.joblib"
+    )
+
+    if os.path.exists(model_path):
+        os.remove(model_path)
+
+
+def train_field(records, field):
+    training_rows = []
+
+    for item in records:
+        # Historical orders are never training examples.
+        if item.get("source") != "verified_correction":
+            continue
+
+        if item.get("verified") is not True:
+            continue
+
+        verified_fields = item.get("verifiedFields") or []
+
+        if field not in verified_fields:
+            continue
+
+        original = item.get("original") or {}
+        corrected = item.get("corrected") or {}
+
+        text = build_text(item)
+        label = corrected.get(field)
+
+        if label is None:
+            continue
+
+        label = str(label).strip()
+
+        if text and label:
+            training_rows.append((text, label))
+
+    if not training_rows:
+        print(f"{field}: skipped — no verified examples.")
+        return
+
+    X = [row[0] for row in training_rows]
+    y = [row[1] for row in training_rows]
+
+    label_counts = Counter(y)
+
+    # A classifier needs at least two different labels.
+    if len(label_counts) < 2:
+        print(
+            f"{field}: skipped — only one distinct label "
+            f"({dict(label_counts)})."
+        )
+        return
+
+    model = Pipeline([
+        (
+            "vectorizer",
+            TfidfVectorizer(
+                analyzer="char_wb",
+                ngram_range=(2, 5),
+                lowercase=True,
+                sublinear_tf=True,
+                min_df=1,
+            ),
+        ),
+        (
+            "classifier",
+            LogisticRegression(
+                max_iter=2000,
+                class_weight="balanced",
+                random_state=42,
+            ),
+        ),
     ])
-    pipeline.fit(X_train, y_train)
 
-    print(f"\n--- {label_name} Evaluation ---")
-    print(classification_report(y_test, pipeline.predict(X_test), zero_division=0))
+    model.fit(X, y)
 
-    pipeline.fit(X_data, y_data)
-    return pipeline
+    output_file = os.path.join(
+        MODEL_DIR,
+        f"{field}_model.joblib"
+    )
 
-os.makedirs("models", exist_ok=True)
+    joblib.dump(model, output_file)
 
-if len(set(y_cat)) > 1:
-    cat_model = train_classifier(X, y_cat, "Category")
-    joblib.dump(cat_model, os.path.join("models", "category_model.joblib"))
-    print("Saved models/category_model.joblib")
-else:
-    cat_default = y_cat[0] if y_cat else "Foam"
-    joblib.dump(cat_default, os.path.join("models", "category_model.joblib"))
-    print(f"Only 1 category found ({cat_default}); saved default fallback.")
+    print(f"\n{field.upper()} MODEL")
+    print(f"Verified examples: {len(X)}")
+    print(f"Distinct labels: {len(label_counts)}")
+    print(f"Label distribution: {dict(label_counts)}")
+    print(f"Saved: {output_file}")
 
-if len(set(y_unit)) > 1:
-    unit_model = train_classifier(X, y_unit, "Unit")
-    joblib.dump(unit_model, os.path.join("models", "unit_model.joblib"))
-    print("Saved models/unit_model.joblib")
-else:
-    unit_default = y_unit[0] if y_unit else "Piece"
-    joblib.dump(unit_default, os.path.join("models", "unit_model.joblib"))
-    print(f"Only 1 unit found ({unit_default}); saved default fallback.")
+
+def main():
+    print("Loading training data...")
+
+    records = load_training_data()
+
+    # Remove old models first, including models trained by the old script.
+    for field in FIELDS:
+        remove_old_model(field)
+
+    historical_count = sum(
+        1 for item in records
+        if item.get("source") == "mongodb_order"
+    )
+
+    verified_count = sum(
+        1 for item in records
+        if item.get("source") == "verified_correction"
+        and item.get("verified") is True
+    )
+
+    print(f"Total exported records: {len(records)}")
+    print(f"Historical records excluded: {historical_count}")
+    print(f"Verified correction records: {verified_count}")
+
+    if verified_count == 0:
+        print(
+            "\nNo verified corrections available. "
+            "No models were trained."
+        )
+        return
+
+    for field in FIELDS:
+        train_field(records, field)
+
+    print("\nTraining process completed.")
+
+
+if __name__ == "__main__":
+    main()

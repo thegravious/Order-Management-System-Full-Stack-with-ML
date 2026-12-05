@@ -1,0 +1,455 @@
+
+import os
+import re
+from difflib import SequenceMatcher
+from typing import Optional
+
+import joblib
+from fastapi import FastAPI
+from pydantic import BaseModel, Field
+
+
+app = FastAPI(title="Order Management ML Service")
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+MODELS_DIR = os.path.join(BASE_DIR, "models")
+
+FIELDS = [
+    "description",
+    "size",
+    "density",
+    "quantity",
+    "unit",
+    "category",
+]
+
+MODEL_CONFIDENCE_THRESHOLD = 0.65
+MATCH_THRESHOLD = 0.72
+
+
+class RowInput(BaseModel):
+    description: str = ""
+    size: str = ""
+    density: str = ""
+    quantity: Optional[float] = 1
+    unit: str = ""
+    category: str = ""
+
+
+class CorrectRequest(BaseModel):
+    vendorId: str = ""
+    rows: list[RowInput] = Field(default_factory=list)
+    corrections: list[dict] = Field(default_factory=list)
+    recentOrders: list[dict] = Field(default_factory=list)
+
+
+def load_models():
+    """
+    Load only models that actually exist.
+    This allows the service to run before verified training data exists.
+    """
+    models = {}
+
+    for field in FIELDS:
+        model_path = os.path.join(
+            MODELS_DIR,
+            f"{field}_model.joblib"
+        )
+
+        if os.path.exists(model_path):
+            try:
+                models[field] = joblib.load(model_path)
+                print(f"Loaded model: {field}")
+            except Exception as error:
+                print(f"Could not load {field} model: {error}")
+
+    return models
+
+
+MODELS = load_models()
+
+
+def norm(value):
+    return re.sub(
+        r"[^a-z0-9]+",
+        " ",
+        str(value or "").lower()
+    ).strip()
+
+
+def norm_compact(value):
+    return re.sub(
+        r"[^a-z0-9]+",
+        "",
+        str(value or "").lower()
+    )
+
+
+def similarity(a, b):
+    na = norm(a)
+    nb = norm(b)
+
+    if not na or not nb:
+        return 0.0
+
+    if na == nb:
+        return 1.0
+
+    sequence_score = SequenceMatcher(
+        None,
+        na,
+        nb
+    ).ratio()
+
+    tokens_a = set(na.split())
+    tokens_b = set(nb.split())
+
+    jaccard_score = (
+        len(tokens_a & tokens_b)
+        / max(len(tokens_a | tokens_b), 1)
+    )
+
+    return 0.65 * sequence_score + 0.35 * jaccard_score
+
+
+def row_similarity(row, candidate, same_vendor):
+    raw = candidate.get("raw") or {}
+
+    description_score = similarity(
+        row.description,
+        raw.get("description", "")
+    )
+
+    row_size = norm_compact(row.size)
+    candidate_size = norm_compact(raw.get("size", ""))
+
+    if row_size and candidate_size and row_size == candidate_size:
+        size_score = 1.0
+    else:
+        size_score = similarity(
+            row.size,
+            raw.get("size", "")
+        )
+
+    row_density = norm_compact(row.density)
+    candidate_density = norm_compact(raw.get("density", ""))
+
+    if row_density and candidate_density and row_density == candidate_density:
+        density_score = 1.0
+    else:
+        density_score = similarity(
+            row.density,
+            raw.get("density", "")
+        )
+
+    score = (
+        0.65 * description_score
+        + 0.20 * size_score
+        + 0.15 * density_score
+    )
+
+    if same_vendor:
+        score = min(1.0, score + 0.08)
+
+    return round(score, 3)
+
+
+def predict_model(field, text):
+    model = MODELS.get(field)
+
+    if model is None or not text.strip():
+        return None, 0.0
+
+    try:
+        prediction = model.predict([text])[0]
+        probabilities = model.predict_proba([text])[0]
+        confidence = float(max(probabilities))
+
+        return prediction, round(confidence, 3)
+
+    except Exception as error:
+        print(f"Prediction failed for {field}: {error}")
+        return None, 0.0
+
+
+def normalize_prediction(field, value):
+    if value is None:
+        return None
+
+    if field == "quantity":
+        try:
+            number = float(value)
+            return int(number) if number.is_integer() else number
+        except (TypeError, ValueError):
+            return None
+
+    return str(value).strip()
+
+
+def build_candidates(req):
+    candidates = []
+
+    # Explicit user corrections.
+    for correction in req.corrections:
+        raw = correction.get("raw") or {}
+        corrected = correction.get("corrected") or {}
+
+        verified_fields = correction.get("verifiedFields") or []
+
+        if not verified_fields:
+            continue
+
+        candidates.append({
+            "vendorId": str(
+                correction.get("vendorId") or ""
+            ).strip().upper(),
+
+            "raw": raw,
+            "corrected": corrected,
+            "verifiedFields": verified_fields,
+            "source": "verified_correction",
+        })
+
+    # Historical orders are lookup references only.
+    for order in req.recentOrders:
+        vendor_id = str(
+            order.get("vendorId") or ""
+        ).strip().upper()
+
+        for product in order.get("products") or []:
+            if not product.get("description"):
+                continue
+
+            # Historical order values are used for comparison,
+            # not as supervised training labels.
+            historical_values = {
+                "description": product.get("description", ""),
+                "size": product.get("size", ""),
+                "density": product.get("density", ""),
+                "quantity": product.get("quantity"),
+                "unit": product.get("unit", ""),
+                "category": product.get("category", ""),
+            }
+
+            candidates.append({
+                "vendorId": vendor_id,
+                "raw": historical_values,
+                "corrected": historical_values,
+                "verifiedFields": [],
+                "source": "history",
+            })
+
+    return candidates
+
+
+def current_values(row):
+    return {
+        "description": row.description,
+        "size": row.size,
+        "density": row.density,
+        "quantity": row.quantity,
+        "unit": row.unit,
+        "category": row.category,
+    }
+
+
+def make_prediction(row, vendor_id, candidates):
+    values = current_values(row)
+
+    suggestions = {}
+    field_confidence = {}
+    field_source = {}
+
+    best_correction = None
+    best_correction_score = 0.0
+
+    best_history = None
+    best_history_score = 0.0
+
+    normalized_vendor = str(vendor_id or "").strip().upper()
+
+    # Find the closest verified correction and historical reference.
+    for candidate in candidates:
+        same_vendor = bool(
+            normalized_vendor
+            and candidate["vendorId"] == normalized_vendor
+        )
+
+        score = row_similarity(
+            row,
+            candidate,
+            same_vendor
+        )
+
+        if candidate["source"] == "verified_correction":
+            score = min(1.0, score + 0.05)
+
+            if score > best_correction_score:
+                best_correction_score = score
+                best_correction = candidate
+
+        elif candidate["source"] == "history":
+            if score > best_history_score:
+                best_history_score = score
+                best_history = candidate
+
+    # Verified corrections can suggest only fields explicitly verified.
+    if (
+        best_correction
+        and best_correction_score >= MATCH_THRESHOLD
+    ):
+        corrected = best_correction.get("corrected") or {}
+
+        for field in best_correction.get("verifiedFields") or []:
+            if field not in FIELDS:
+                continue
+
+            value = normalize_prediction(
+                field,
+                corrected.get(field)
+            )
+
+            if value is None or value == "":
+                continue
+
+            suggestions[field] = value
+            field_confidence[field] = best_correction_score
+            field_source[field] = "verified_correction"
+
+    # Historical matches are clearly identified as unverified references.
+    # Quantity is deliberately not copied from another order.
+    elif (
+        best_history
+        and best_history_score >= MATCH_THRESHOLD
+    ):
+        historical = best_history.get("corrected") or {}
+
+        for field in [
+            "description",
+            "size",
+            "density",
+            "unit",
+            "category",
+        ]:
+            value = normalize_prediction(
+                field,
+                historical.get(field)
+            )
+
+            if value is None or value == "":
+                continue
+
+            suggestions[field] = value
+            field_confidence[field] = best_history_score
+            field_source[field] = "historical_lookup"
+
+    # Use supervised models only when available and sufficiently confident.
+    text = " ".join([
+        normalized_vendor,
+        str(row.description or ""),
+        str(row.size or ""),
+        str(row.density or ""),
+        str(row.quantity or ""),
+        str(row.unit or ""),
+    ]).strip()
+
+    for field in FIELDS:
+        # Do not overwrite a stronger correction/history suggestion.
+        if field in suggestions:
+            continue
+
+        predicted_value, confidence = predict_model(
+            field,
+            text
+        )
+
+        if (
+            predicted_value is not None
+            and confidence >= MODEL_CONFIDENCE_THRESHOLD
+        ):
+            value = normalize_prediction(
+                field,
+                predicted_value
+            )
+
+            if value is not None and value != "":
+                suggestions[field] = value
+                field_confidence[field] = confidence
+                field_source[field] = "trained_model"
+
+    # Return existing OCR values wherever no suggestion is available.
+    final_values = dict(values)
+
+    for field, value in suggestions.items():
+        final_values[field] = value
+
+    if best_correction and best_correction_score >= MATCH_THRESHOLD:
+        matched = True
+        source = "verified_correction"
+        match_confidence = best_correction_score
+
+    elif best_history and best_history_score >= MATCH_THRESHOLD:
+        matched = True
+        source = "history"
+        match_confidence = best_history_score
+
+    else:
+        matched = False
+        source = "trained_model" if suggestions else "no_match"
+        match_confidence = 0.0
+
+    return {
+        "matched": matched,
+        "source": source,
+        "confidence": match_confidence,
+
+        "description": final_values["description"],
+        "size": final_values["size"],
+        "density": final_values["density"],
+        "quantity": final_values["quantity"],
+        "unit": final_values["unit"],
+        "category": final_values["category"],
+
+        "suggestions": suggestions,
+        "fieldConfidence": field_confidence,
+        "fieldSource": field_source,
+
+        "requiresApproval": True,
+    }
+
+
+@app.get("/health")
+def health():
+    return {
+        "status": "ok",
+        "loadedModels": list(MODELS.keys()),
+    }
+
+
+@app.post("/correct")
+def correct_rows(req: CorrectRequest):
+    candidates = build_candidates(req)
+
+    predictions = []
+
+    for row in req.rows:
+        predictions.append(
+            make_prediction(
+                row,
+                req.vendorId,
+                candidates
+            )
+        )
+
+    return {
+        "predictions": predictions,
+        "modelsAvailable": list(MODELS.keys()),
+        "verifiedCorrectionReferences": sum(
+            1 for candidate in candidates
+            if candidate["source"] == "verified_correction"
+        ),
+        "historicalReferences": sum(
+            1 for candidate in candidates
+            if candidate["source"] == "history"
+        ),
+    }

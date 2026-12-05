@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { useAuth } from '../context/AuthContext';
+import AuthenticatedImage from '../components/AuthenticatedImage';
 
 const API_BASE = import.meta.env.VITE_API_URL || '';
 
@@ -641,8 +642,8 @@ export default function AllOrders({ view = 'all' }) {
   const pageTitle = isRecycleBin
     ? 'Recycle Bin'
     : isPendingView
-    ? 'Pending Orders'
-    : 'All Orders';
+      ? 'Pending Orders'
+      : 'All Orders';
 
   const overDeliveredCountInDraft = draftProducts.filter((item) =>
     isItemOverDelivered(item.quantity, item.dispatchedQty)
@@ -861,11 +862,10 @@ export default function AllOrders({ view = 'all' }) {
               <div
                 key={order._id || id}
                 onClick={() => handleViewOrder(order)}
-                className={`border rounded-xl p-4 space-y-3 shadow-2xs active:bg-slate-50 cursor-pointer ${
-                  flaggedOrReview
+                className={`border rounded-xl p-4 space-y-3 shadow-2xs active:bg-slate-50 cursor-pointer ${flaggedOrReview
                     ? 'bg-rose-50/70 border-rose-200'
                     : 'bg-white border-slate-200'
-                }`}
+                  }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -900,10 +900,9 @@ export default function AllOrders({ view = 'all' }) {
                         onChange={(e) =>
                           handleStatusChange(order, e.target.value)
                         }
-                        className={`px-2 py-1 text-[11px] font-medium rounded-full border cursor-pointer ${
-                          STATUS_STYLES[order.status] ||
+                        className={`px-2 py-1 text-[11px] font-medium rounded-full border cursor-pointer ${STATUS_STYLES[order.status] ||
                           'bg-slate-100 text-slate-800 border-slate-200'
-                        }`}
+                          }`}
                       >
                         {ORDER_STATUSES.map((st) => (
                           <option
@@ -917,10 +916,9 @@ export default function AllOrders({ view = 'all' }) {
                       </select>
                     ) : (
                       <span
-                        className={`inline-flex px-2.5 py-0.5 text-[11px] font-medium rounded-full border ${
-                          STAFF_FULFILLMENT_STYLES[staffStatus] ||
+                        className={`inline-flex px-2.5 py-0.5 text-[11px] font-medium rounded-full border ${STAFF_FULFILLMENT_STYLES[staffStatus] ||
                           'bg-slate-100 text-slate-700 border-slate-200'
-                        }`}
+                          }`}
                       >
                         {staffStatus}
                       </span>
@@ -1068,11 +1066,10 @@ export default function AllOrders({ view = 'all' }) {
                     <tr
                       key={order._id || id}
                       onClick={() => handleViewOrder(order)}
-                      className={`cursor-pointer transition ${
-                        flaggedOrReview
+                      className={`cursor-pointer transition ${flaggedOrReview
                           ? 'bg-rose-50/60 hover:bg-rose-50'
                           : 'hover:bg-slate-50/80'
-                      }`}
+                        }`}
                     >
                       <td className="py-3.5 px-3 font-mono font-medium text-slate-900">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -1133,10 +1130,9 @@ export default function AllOrders({ view = 'all' }) {
                             onChange={(e) =>
                               handleStatusChange(order, e.target.value)
                             }
-                            className={`px-2 py-1 text-xs font-medium rounded-full border cursor-pointer ${
-                              STATUS_STYLES[order.status] ||
+                            className={`px-2 py-1 text-xs font-medium rounded-full border cursor-pointer ${STATUS_STYLES[order.status] ||
                               'bg-slate-100 text-slate-800 border-slate-200'
-                            }`}
+                              }`}
                           >
                             {ORDER_STATUSES.map((st) => (
                               <option key={st} value={st} className="bg-white text-slate-900">
@@ -1146,10 +1142,9 @@ export default function AllOrders({ view = 'all' }) {
                           </select>
                         ) : (
                           <span
-                            className={`inline-flex px-2 py-0.5 text-xs font-medium rounded-full border ${
-                              STAFF_FULFILLMENT_STYLES[staffStatus] ||
+                            className={`inline-flex px-2 py-0.5 text-xs font-medium rounded-full border ${STAFF_FULFILLMENT_STYLES[staffStatus] ||
                               'bg-slate-100 text-slate-700 border-slate-200'
-                            }`}
+                              }`}
                           >
                             {staffStatus}
                           </span>
@@ -1260,19 +1255,17 @@ export default function AllOrders({ view = 'all' }) {
                   </h2>
                   {isAdmin ? (
                     <span
-                      className={`px-2.5 py-0.5 text-xs font-medium rounded-full border ${
-                        STATUS_STYLES[previewOrderStatus] ||
+                      className={`px-2.5 py-0.5 text-xs font-medium rounded-full border ${STATUS_STYLES[previewOrderStatus] ||
                         'bg-slate-100 text-slate-800 border-slate-200'
-                      }`}
+                        }`}
                     >
                       {previewOrderStatus}
                     </span>
                   ) : (
                     <span
-                      className={`px-2.5 py-0.5 text-xs font-medium rounded-full border ${
-                        STAFF_FULFILLMENT_STYLES[previewStaffStatus] ||
+                      className={`px-2.5 py-0.5 text-xs font-medium rounded-full border ${STAFF_FULFILLMENT_STYLES[previewStaffStatus] ||
                         'bg-slate-100 text-slate-700 border-slate-200'
-                      }`}
+                        }`}
                     >
                       {previewStaffStatus}
                     </span>
@@ -1333,7 +1326,7 @@ export default function AllOrders({ view = 'all' }) {
                     </div>
 
                     {Array.isArray(selectedOrder.images) &&
-                    selectedOrder.images.length > 0 ? (
+                      selectedOrder.images.length > 0 ? (
                       <div className="space-y-3">
                         {selectedOrder.images.length > 1 && (
                           <div className="flex flex-wrap gap-2">
@@ -1348,11 +1341,10 @@ export default function AllOrders({ view = 'all' }) {
                                     setImageLoadError(false);
                                     setActiveImageUrl(url);
                                   }}
-                                  className={`px-2.5 py-1 text-xs rounded-md border ${
-                                    active
+                                  className={`px-2.5 py-1 text-xs rounded-md border ${active
                                       ? 'bg-slate-900 text-white border-slate-900'
                                       : 'bg-white text-slate-700 border-slate-300'
-                                  }`}
+                                    }`}
                                 >
                                   {img?.originalName || img?.filename || `Slip ${i + 1}`}
                                 </button>
@@ -1363,7 +1355,7 @@ export default function AllOrders({ view = 'all' }) {
 
                         <div className="bg-white border border-slate-200 rounded-lg p-2 flex justify-center">
                           {activeImageUrl && !imageLoadError ? (
-                            <img
+                            <AuthenticatedImage
                               src={activeImageUrl}
                               alt="Order slip"
                               onLoad={() => setImageLoadError(false)}
@@ -1421,11 +1413,10 @@ export default function AllOrders({ view = 'all' }) {
                         return (
                           <div
                             key={item._key}
-                            className={`border rounded-xl p-3 space-y-2.5 text-xs ${
-                              overDelivered
+                            className={`border rounded-xl p-3 space-y-2.5 text-xs ${overDelivered
                                 ? 'bg-rose-50/80 border-rose-300'
                                 : 'bg-white border-slate-200'
-                            }`}
+                              }`}
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0">
@@ -1440,12 +1431,11 @@ export default function AllOrders({ view = 'all' }) {
                               </div>
 
                               <span
-                                className={`shrink-0 inline-flex px-2 py-0.5 rounded-full border font-medium ${
-                                  overDelivered
+                                className={`shrink-0 inline-flex px-2 py-0.5 rounded-full border font-medium ${overDelivered
                                     ? 'bg-rose-100 text-rose-800 border-rose-300'
                                     : DELIVERY_STYLES[item.deliveryStatus] ||
-                                      'bg-slate-100 text-slate-700 border-slate-200'
-                                }`}
+                                    'bg-slate-100 text-slate-700 border-slate-200'
+                                  }`}
                               >
                                 {overDelivered
                                   ? 'Over Sent (Review)'
@@ -1482,11 +1472,10 @@ export default function AllOrders({ view = 'all' }) {
                                   onChange={(e) =>
                                     handleSentQtyChange(idx, e.target.value)
                                   }
-                                  className={`w-full px-2.5 py-1.5 text-right rounded-lg font-medium focus:outline-none disabled:bg-slate-100 disabled:text-slate-500 ${
-                                    overDelivered
+                                  className={`w-full px-2.5 py-1.5 text-right rounded-lg font-medium focus:outline-none disabled:bg-slate-100 disabled:text-slate-500 ${overDelivered
                                       ? 'border-2 border-rose-500 bg-white text-rose-900'
                                       : 'border border-slate-300 text-slate-900 focus:border-slate-600'
-                                  }`}
+                                    }`}
                                 />
                               </div>
                             </div>
@@ -1551,11 +1540,10 @@ export default function AllOrders({ view = 'all' }) {
                             return (
                               <tr
                                 key={item._key}
-                                className={`align-middle ${
-                                  overDelivered
+                                className={`align-middle ${overDelivered
                                     ? 'bg-rose-50/80 border-l-4 border-l-rose-500'
                                     : ''
-                                }`}
+                                  }`}
                               >
                                 <td className="py-2.5 px-3 text-slate-400">
                                   {idx + 1}
@@ -1591,22 +1579,20 @@ export default function AllOrders({ view = 'all' }) {
                                     onChange={(e) =>
                                       handleSentQtyChange(idx, e.target.value)
                                     }
-                                    className={`w-20 px-2 py-1 text-right rounded font-medium focus:outline-none disabled:bg-slate-100 disabled:text-slate-500 ${
-                                      overDelivered
+                                    className={`w-20 px-2 py-1 text-right rounded font-medium focus:outline-none disabled:bg-slate-100 disabled:text-slate-500 ${overDelivered
                                         ? 'border-2 border-rose-500 bg-white text-rose-900'
                                         : 'border border-slate-300 text-slate-900 focus:border-slate-600'
-                                    }`}
+                                      }`}
                                   />
                                 </td>
 
                                 <td className="py-2.5 px-3 whitespace-nowrap">
                                   <span
-                                    className={`inline-flex px-2 py-0.5 rounded-full border font-medium ${
-                                      overDelivered
+                                    className={`inline-flex px-2 py-0.5 rounded-full border font-medium ${overDelivered
                                         ? 'bg-rose-100 text-rose-800 border-rose-300'
                                         : DELIVERY_STYLES[item.deliveryStatus] ||
-                                          'bg-slate-100 text-slate-700 border-slate-200'
-                                    }`}
+                                        'bg-slate-100 text-slate-700 border-slate-200'
+                                      }`}
                                   >
                                     {overDelivered
                                       ? 'Over Sent (Review)'

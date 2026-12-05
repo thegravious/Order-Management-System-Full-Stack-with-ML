@@ -1,5 +1,5 @@
-
 import React, { useState } from 'react';
+import AuthenticatedImage from './AuthenticatedImage';
 
 export default function OcrResultPanel({
   results = [],
@@ -78,11 +78,10 @@ export default function OcrResultPanel({
                   key={index}
                   type="button"
                   onClick={() => selectSlip(index)}
-                  className={`rounded px-3 py-1.5 text-xs font-medium transition ${
-                    index === activeIndex
+                  className={`rounded px-3 py-1.5 text-xs font-medium transition ${index === activeIndex
                       ? 'bg-slate-900 text-white'
                       : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  }`}
+                    }`}
                 >
                   Slip #{index + 1}
                 </button>
@@ -150,12 +149,9 @@ export default function OcrResultPanel({
         {imageUrl ? (
           <div className="max-h-[75vh] min-h-40 overflow-auto bg-white p-2">
 
-            <img
+            <AuthenticatedImage
               src={imageUrl}
-              alt={
-                currentImage?.originalName ||
-                'Uploaded order slip'
-              }
+              alt={currentImage?.originalName || 'Uploaded order slip'}
               style={{
                 width: `${zoom * 100}%`,
                 maxWidth: 'none',
