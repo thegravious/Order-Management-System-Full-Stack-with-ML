@@ -1,0 +1,184 @@
+
+import React, { useState } from 'react';
+
+export default function OcrResultPanel({
+  results = [],
+  images = [],
+}) {
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [zoom, setZoom] = useState(1);
+
+  if (results.length === 0 && images.length === 0) {
+    return null;
+  }
+
+  const activeIndex = Math.min(
+    selectedIdx,
+    Math.max(results.length, images.length) - 1
+  );
+
+  const currentResult = results[activeIndex] || null;
+
+  const currentImage =
+    (currentResult &&
+      images.find(
+        (img) => img.filename === currentResult.filename
+      )) ||
+    images[activeIndex] ||
+    null;
+
+  const filename =
+    currentResult?.filename ||
+    currentImage?.filename;
+
+  const imageUrl = filename
+    ? `/api/uploads/${encodeURIComponent(filename)}`
+    : null;
+
+  const selectSlip = (index) => {
+    setSelectedIdx(index);
+    setZoom(1);
+  };
+
+  const zoomIn = () => {
+    setZoom((z) =>
+      Math.min(4, Number((z + 0.25).toFixed(2)))
+    );
+  };
+
+  const zoomOut = () => {
+    setZoom((z) =>
+      Math.max(1, Number((z - 0.25).toFixed(2)))
+    );
+  };
+
+  const resetZoom = () => setZoom(1);
+
+  const totalSlips = Math.max(
+    results.length,
+    images.length
+  );
+
+  return (
+    <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+
+      {/* HEADER */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+
+        <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-700">
+          Original Order Slips
+        </h2>
+
+        {totalSlips > 1 && (
+          <div className="flex flex-wrap items-center gap-2">
+
+            {Array.from({ length: totalSlips }).map(
+              (_, index) => (
+                <button
+                  key={index}
+                  type="button"
+                  onClick={() => selectSlip(index)}
+                  className={`rounded px-3 py-1.5 text-xs font-medium transition ${
+                    index === activeIndex
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  Slip #{index + 1}
+                </button>
+              )
+            )}
+
+          </div>
+        )}
+
+      </div>
+
+      {/* IMAGE PREVIEW */}
+      <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+
+        {/* IMAGE TOOLBAR */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-3 py-2">
+
+          <span className="min-w-0 truncate text-xs font-semibold text-slate-700">
+            {currentImage?.originalName ||
+              filename ||
+              `Slip #${activeIndex + 1}`}
+          </span>
+
+          {imageUrl && (
+            <div className="flex items-center gap-2">
+
+              <button
+                type="button"
+                onClick={zoomOut}
+                disabled={zoom <= 1}
+                className="rounded border border-slate-300 bg-white px-3 py-1 text-sm disabled:opacity-40"
+              >
+                −
+              </button>
+
+              <span className="min-w-12 text-center text-xs text-slate-600">
+                {Math.round(zoom * 100)}%
+              </span>
+
+              <button
+                type="button"
+                onClick={zoomIn}
+                disabled={zoom >= 4}
+                className="rounded border border-slate-300 bg-white px-3 py-1 text-sm disabled:opacity-40"
+              >
+                +
+              </button>
+
+              {zoom > 1 && (
+                <button
+                  type="button"
+                  onClick={resetZoom}
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                >
+                  Reset
+                </button>
+              )}
+
+            </div>
+          )}
+
+        </div>
+
+        {/* IMAGE */}
+        {imageUrl ? (
+          <div className="max-h-[75vh] min-h-40 overflow-auto bg-white p-2">
+
+            <img
+              src={imageUrl}
+              alt={
+                currentImage?.originalName ||
+                'Uploaded order slip'
+              }
+              style={{
+                width: `${zoom * 100}%`,
+                maxWidth: 'none',
+              }}
+              className="h-auto object-contain"
+            />
+
+          </div>
+        ) : (
+          <div className="flex h-48 items-center justify-center text-xs text-slate-400">
+            No image available
+          </div>
+        )}
+
+      </div>
+
+      {/* ERROR */}
+      {currentResult?.error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+          {currentResult.error}
+        </div>
+      )}
+
+    </div>
+  );
+}

@@ -1,0 +1,139 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
+
+const API_BASE = import.meta.env.VITE_API_URL || '';
+const TOKEN_KEY = 'oms_token';
+const USER_KEY = 'oms_user';
+
+const AuthContext = createContext(null);
+
+function loadStoredUser() {
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function AuthProvider({ children }) {
+  const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) || '');
+  const [user, setUser] = useState(() => loadStoredUser());
+  const [initializing, setInitializing] = useState(true);
+
+  const logout = useCallback(() => {
+    setToken('');
+    setUser(null);
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+  }, []);
+
+  const persistSession = useCallback((nextToken, nextUser) => {
+    setToken(nextToken || '');
+    setUser(nextUser || null);
+    if (nextToken) {
+      localStorage.setItem(TOKEN_KEY, nextToken);
+    } else {
+      localStorage.removeItem(TOKEN_KEY);
+    }
+    if (nextUser) {
+      localStorage.setItem(USER_KEY, JSON.stringify(nextUser));
+    } else {
+      localStorage.removeItem(USER_KEY);
+    }
+  }, []);
+
+  useEffect(() => {
+    let ignore = false;
+
+    async function verifySession() {
+      if (!token) {
+        if (!ignore) setInitializing(false);
+        return;
+      }
+
+      try {
+        const res = await fetch(`${API_BASE}/api/auth/me`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+
+        if (!res.ok) {
+          if (!ignore) logout();
+          return;
+        }
+
+        const data = await res.json();
+        if (!ignore && data.user) {
+          setUser(data.user);
+          localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+        }
+      } catch {
+        // Keep cached session if network blips transiently
+      } finally {
+        if (!ignore) setInitializing(false);
+      }
+    }
+
+    verifySession();
+    return () => {
+      ignore = true;
+    };
+  }, [token, logout]);
+
+  const authFetch = useCallback(
+    async (url, options = {}) => {
+      const headers = new Headers(options.headers || {});
+      if (token && !headers.has('Authorization')) {
+        headers.set('Authorization', `Bearer ${token}`);
+      }
+      if (user?.role === 'admin' && !headers.has('x-user-role')) {
+        headers.set('x-user-role', 'admin');
+      }
+
+      const res = await fetch(`${API_BASE}${url}`, {
+        ...options,
+        headers,
+      });
+
+      if (res.status === 401) {
+        logout();
+      }
+
+      return res;
+    },
+    [token, user, logout]
+  );
+
+  const value = useMemo(
+    () => ({
+      token,
+      user,
+      role: user?.role || null,
+      isAdmin: user?.role === 'admin',
+      isAuthenticated: Boolean(token && user),
+      initializing,
+      persistSession,
+      logout,
+      authFetch,
+    }),
+    [token, user, initializing, persistSession, logout, authFetch]
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth must be used inside AuthProvider');
+  }
+  return ctx;
+}
