@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useState } from 'react'
 import { rateApi } from '../services/api'
 
@@ -16,7 +17,21 @@ const baseCategories = ['Foam', 'Mattress', 'Pillow', 'Cover']
 const baseBasis = ['Per Kg', 'Per Piece', 'Per Mtr', 'Per mm']
 
 const inputClass =
-  'w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/10'
+  'w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-slate-500 focus:ring-2 focus:ring-slate-500/10 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-slate-400 dark:focus:ring-slate-400/10'
+
+const primaryButton =
+  'inline-flex items-center justify-center rounded-xl bg-slate-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-200'
+
+const secondaryButton =
+  'inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-500 dark:hover:bg-slate-800'
+
+const panelClass =
+  'overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900'
+
+const labelClass =
+  'block text-sm font-semibold text-slate-700 dark:text-slate-300'
+
+const mutedClass = 'text-slate-500 dark:text-slate-400'
 
 const money = (n) =>
   Number(n).toLocaleString('en-IN', {
@@ -28,20 +43,22 @@ const money = (n) =>
 function RateCell({ r }) {
   if (r.rate !== null && r.rate !== undefined && r.rate !== '') {
     return (
-      <span className="font-semibold text-blue-950 whitespace-nowrap">
+      <span className="whitespace-nowrap font-bold text-slate-950 dark:text-white">
         {money(r.rate)}
       </span>
     )
   }
+
   if (r.rateText) {
     return (
-      <span className="inline-block rounded bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800">
+      <span className="inline-flex rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
         {r.rateText}
       </span>
     )
   }
+
   return (
-    <span className="inline-block rounded bg-red-100 px-2 py-1 text-xs font-semibold text-red-700">
+    <span className="inline-flex rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
       RATE NOT FOUND
     </span>
   )
@@ -50,11 +67,30 @@ function RateCell({ r }) {
 function VendorLabel({ r }) {
   return (
     <div className="min-w-0">
-      <span className="font-semibold text-slate-900">{r.vendorId}</span>
-      <div className="text-xs text-slate-500 truncate">
-        {r.vendorName || 'not in Vendors yet'}
+      <span className="font-bold text-slate-950 dark:text-white">
+        {r.vendorId}
+      </span>
+      <div className="truncate text-xs text-slate-500 dark:text-slate-400">
+        {r.vendorName || 'Not in Vendors yet'}
       </div>
     </div>
+  )
+}
+
+function SectionHeading({ children }) {
+  return (
+    <h2 className="text-base font-bold tracking-tight text-slate-950 dark:text-white sm:text-lg">
+      {children}
+    </h2>
+  )
+}
+
+function Field({ label, children }) {
+  return (
+    <label className={labelClass}>
+      {label}
+      {children}
+    </label>
   )
 }
 
@@ -112,7 +148,7 @@ export default function RateMaster() {
         categories: Array.isArray(f?.categories) ? f.categories : [],
       })
     } catch {
-      /* the main list shows any connection error */
+      // Main list displays connection errors.
     }
   }, [])
 
@@ -124,6 +160,17 @@ export default function RateMaster() {
     const timer = setTimeout(load, 250)
     return () => clearTimeout(timer)
   }, [load])
+
+  useEffect(() => {
+    if (!showForm) return
+
+    function handleKeyDown(e) {
+      if (e.key === 'Escape' && !saving) closeForm()
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [showForm, saving])
 
   function onFilter(setter) {
     return (e) => {
@@ -138,7 +185,6 @@ export default function RateMaster() {
     setForm(emptyForm)
     setFormError('')
     setShowForm(true)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   function openEdit(r) {
@@ -159,10 +205,10 @@ export default function RateMaster() {
     })
     setFormError('')
     setShowForm(true)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   function closeForm() {
+    if (saving) return
     setShowForm(false)
     setEditingId(null)
     setFormError('')
@@ -176,10 +222,13 @@ export default function RateMaster() {
     e.preventDefault()
     setSaving(true)
     setFormError('')
+
     try {
       if (editingId) await rateApi.update(editingId, form)
       else await rateApi.create(form)
-      closeForm()
+
+      setShowForm(false)
+      setEditingId(null)
       await load()
       await loadFilters()
     } catch (err) {
@@ -193,7 +242,9 @@ export default function RateMaster() {
     const label = [r.vendorId, r.product || r.category, r.size]
       .filter(Boolean)
       .join(' / ')
+
     if (!window.confirm(`Delete this rate?\n${label}`)) return
+
     try {
       await rateApi.remove(r._id)
       await load()
@@ -205,16 +256,18 @@ export default function RateMaster() {
 
   async function runImport() {
     if (!importText.trim()) return
+
     if (
       replace &&
       !window.confirm(
         'This will delete the existing rates of every vendor in the pasted list and replace them. Continue?'
       )
-    )
-      return
+    ) return
+
     setImporting(true)
     setImportError('')
     setResult(null)
+
     try {
       const r = await rateApi.importText(importText, replace)
       setResult(r)
@@ -244,428 +297,636 @@ export default function RateMaster() {
   }
 
   return (
-    <div className="mx-auto max-w-7xl space-y-5 p-4 sm:p-6 overflow-x-hidden">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div className="mx-auto max-w-[1600px] space-y-6 overflow-x-hidden p-4 text-slate-900 dark:text-slate-100 sm:p-6 lg:p-8">
+      {/* Header */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-xl font-bold text-blue-950 sm:text-2xl">
+          <div className="mb-2 flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-slate-950 dark:bg-white" />
+            <span className="text-[11px] font-bold uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">
+              Pricing Management
+            </span>
+          </div>
+
+          <h1 className="text-2xl font-black tracking-tight text-slate-950 dark:text-white sm:text-3xl">
             Rate Master
           </h1>
-          <p className="text-xs text-slate-500 sm:text-sm">
+
+          <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
             Manage vendor pricing, densities, sizes, and rate bases.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex">
           <button
             type="button"
             onClick={() => {
               setShowForm(false)
               setShowImport((prev) => !prev)
             }}
-            className="flex-1 sm:flex-initial rounded-lg border border-blue-950 bg-white px-4 py-2.5 text-sm font-semibold text-blue-950 hover:bg-blue-50 transition cursor-pointer"
+            className={secondaryButton}
           >
-            Import Price List
+            <span className="mr-2">↑</span>
+            Import List
           </button>
-          <button
-            type="button"
-            onClick={openAdd}
-            className="flex-1 sm:flex-initial rounded-lg bg-blue-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-900 transition cursor-pointer"
-          >
-            + Add Rate
+
+          <button type="button" onClick={openAdd} className={primaryButton}>
+            <span className="mr-2 text-lg leading-none">+</span>
+            Add Rate
           </button>
         </div>
       </div>
 
+      {/* Import Panel */}
       {showImport && (
-        <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
-          <h2 className="text-lg font-semibold text-blue-950">
-            Import Price List
-          </h2>
-          <p className="text-sm text-slate-600">
-            Paste rows copied from Excel with 7 columns in this order: Vendor
-            Code, Category, Product, Density, Size, Rate Basis, Rate. No header
-            row.
-          </p>
-          <textarea
-            value={importText}
-            onChange={(e) => setImportText(e.target.value)}
-            rows={7}
-            placeholder="V0223	Foam		18		Per Kg	360.00"
-            className={inputClass + ' font-mono text-xs sm:text-sm'}
-          />
-          <label className="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={replace}
-              onChange={(e) => setReplace(e.target.checked)}
-              className="mt-1"
-            />
-            <span>
-              Replace the existing rates of the vendors in this list (use this
-              when pasting a vendor&apos;s full updated list)
-            </span>
-          </label>
-          {importError && <p className="text-sm text-red-600">{importError}</p>}
-          <div className="flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={runImport}
-              disabled={importing || !importText.trim()}
-              className="rounded-lg bg-amber-400 px-5 py-2.5 text-sm font-semibold text-blue-950 hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
-            >
-              {importing ? 'Importing...' : 'Import'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowImport(false)
-                setResult(null)
-                setImportError('')
-              }}
-              className="rounded-lg border border-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              Close
-            </button>
+        <div className={panelClass}>
+          <div className="border-b border-slate-100 bg-slate-50 px-5 py-4 dark:border-slate-800 dark:bg-slate-950 sm:px-6">
+            <SectionHeading>Import Price List</SectionHeading>
+            <p className={`mt-1 text-xs ${mutedClass}`}>
+              Bulk import vendor pricing directly from Excel.
+            </p>
           </div>
 
-          {result && (
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 space-y-1">
-              <p className="font-semibold text-green-700">
-                Imported {result.imported} rates for {result.vendorCodes.length}{' '}
-                vendor(s): {result.vendorCodes.join(', ')}
-              </p>
-              {result.removedOldRates > 0 && (
-                <p>Old rates removed: {result.removedOldRates}</p>
-              )}
-              <p>Rates with no price (RATE NOT FOUND): {result.missingRates}</p>
-              <p>Rates kept as text (not a plain number): {result.textRates}</p>
-              <p>Lines skipped: {result.skipped}</p>
-              {result.errors.length > 0 && (
-                <ul className="mt-2 space-y-1 text-red-600">
-                  {result.errors.map((er) => (
-                    <li key={er.line}>
-                      Line {er.line}: {er.reason}
-                    </li>
-                  ))}
-                </ul>
+          <div className="space-y-4 p-5 sm:p-6">
+            <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+              Paste rows copied from Excel with 7 columns in this order:
+              Vendor Code, Category, Product, Density, Size, Rate Basis, Rate.
+              No header row.
+            </p>
+
+            <textarea
+              value={importText}
+              onChange={(e) => setImportText(e.target.value)}
+              rows={7}
+              placeholder="V0223	Foam		18		Per Kg	360.00"
+              className={`${inputClass} resize-y font-mono text-xs sm:text-sm`}
+            />
+
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800">
+              <input
+                type="checkbox"
+                checked={replace}
+                onChange={(e) => setReplace(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-slate-900 dark:accent-white"
+              />
+              <span>
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  Replace existing vendor rates
+                </span>
+                <span className={`mt-1 block text-xs leading-relaxed ${mutedClass}`}>
+                  Deletes the existing rates of vendors in this list and
+                  replaces them with the imported data.
+                </span>
+              </span>
+            </label>
+
+            {importError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+                {importError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={runImport}
+                disabled={importing || !importText.trim()}
+                className={primaryButton}
+              >
+                {importing ? 'Importing...' : 'Import Price List'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowImport(false)
+                  setResult(null)
+                  setImportError('')
+                }}
+                className={secondaryButton}
+              >
+                Close
+              </button>
+            </div>
+
+            {result && (
+              <div className="space-y-2 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-slate-700 dark:border-green-900 dark:bg-green-950/30 dark:text-slate-200">
+                <p className="font-bold text-green-800 dark:text-green-300">
+                  Successfully imported {result.imported} rates for{' '}
+                  {result.vendorCodes.length} vendor(s).
+                </p>
+
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Vendors: {result.vendorCodes.join(', ')}
+                </p>
+
+                <div className="grid grid-cols-2 gap-3 border-t border-green-200 pt-3 dark:border-green-900 sm:grid-cols-4">
+                  <div>
+                    <p className={`text-xs ${mutedClass}`}>Old rates removed</p>
+                    <p className="font-bold text-slate-900 dark:text-white">
+                      {result.removedOldRates}
+                    </p>
+                  </div>
+                  <div>
+                    <p className={`text-xs ${mutedClass}`}>Missing rates</p>
+                    <p className="font-bold text-slate-900 dark:text-white">
+                      {result.missingRates}
+                    </p>
+                  </div>
+                  <div>
+                    <p className={`text-xs ${mutedClass}`}>Text rates</p>
+                    <p className="font-bold text-slate-900 dark:text-white">
+                      {result.textRates}
+                    </p>
+                  </div>
+                  <div>
+                    <p className={`text-xs ${mutedClass}`}>Skipped lines</p>
+                    <p className="font-bold text-slate-900 dark:text-white">
+                      {result.skipped}
+                    </p>
+                  </div>
+                </div>
+
+                {result.errors.length > 0 && (
+                  <ul className="mt-2 space-y-1 border-t border-green-200 pt-3 text-xs text-red-700 dark:border-green-900 dark:text-red-300">
+                    {result.errors.map((er) => (
+                      <li key={er.line}>
+                        Line {er.line}: {er.reason}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Modal */}
+      {showForm && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-3 backdrop-blur-sm sm:p-6"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) closeForm()
+          }}
+        >
+          <form
+            onSubmit={save}
+            onMouseDown={(e) => e.stopPropagation()}
+            className="my-auto w-full max-w-3xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between gap-4 border-b border-slate-200 bg-slate-50 px-5 py-4 dark:border-slate-800 dark:bg-slate-950 sm:px-6">
+              <div>
+                <h2 className="text-lg font-bold tracking-tight text-slate-950 dark:text-white">
+                  {editingId ? 'Edit Rate' : 'Add New Rate'}
+                </h2>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Enter the vendor and product pricing details.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={closeForm}
+                disabled={saving}
+                aria-label="Close popup"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-950 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+              >
+                ×
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="max-h-[70vh] space-y-5 overflow-y-auto p-5 sm:p-6">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field label="Vendor Code *">
+                  <input
+                    name="vendorId"
+                    value={form.vendorId}
+                    onChange={change}
+                    list="vendor-codes"
+                    placeholder="e.g. V0223"
+                    required
+                    className={`${inputClass} mt-2`}
+                  />
+                  <datalist id="vendor-codes">
+                    {filters.vendors.map((v) => (
+                      <option key={v.vendorId} value={v.vendorId}>
+                        {v.vendorName}
+                      </option>
+                    ))}
+                  </datalist>
+                </Field>
+
+                <Field label="Category *">
+                  <input
+                    name="category"
+                    value={form.category}
+                    onChange={change}
+                    list="category-list"
+                    placeholder="e.g. Foam"
+                    required
+                    className={`${inputClass} mt-2`}
+                  />
+                  <datalist id="category-list">
+                    {categoryOptions.map((c) => (
+                      <option key={c} value={c} />
+                    ))}
+                  </datalist>
+                </Field>
+
+                <Field label="Product / Model">
+                  <input
+                    name="product"
+                    value={form.product}
+                    onChange={change}
+                    placeholder="Product name"
+                    className={`${inputClass} mt-2`}
+                  />
+                </Field>
+
+                <Field label="Density">
+                  <input
+                    name="density"
+                    value={form.density}
+                    onChange={change}
+                    placeholder="e.g. 23"
+                    className={`${inputClass} mt-2`}
+                  />
+                </Field>
+
+                <Field label="Size">
+                  <input
+                    name="size"
+                    value={form.size}
+                    onChange={change}
+                    placeholder="e.g. 72x36x5"
+                    className={`${inputClass} mt-2`}
+                  />
+                </Field>
+
+                <Field label="Rate Basis">
+                  <input
+                    name="rateBasis"
+                    value={form.rateBasis}
+                    onChange={change}
+                    list="basis-list"
+                    placeholder="e.g. Per Kg"
+                    className={`${inputClass} mt-2`}
+                  />
+                  <datalist id="basis-list">
+                    {baseBasis.map((b) => (
+                      <option key={b} value={b} />
+                    ))}
+                  </datalist>
+                </Field>
+
+                <Field label="Rate (INR)">
+                  <input
+                    name="rate"
+                    value={form.rate}
+                    onChange={change}
+                    inputMode="decimal"
+                    placeholder="Enter amount"
+                    className={`${inputClass} mt-2`}
+                  />
+                </Field>
+
+                <Field label="Notes">
+                  <input
+                    name="notes"
+                    value={form.notes}
+                    onChange={change}
+                    placeholder="Additional details"
+                    className={`${inputClass} mt-2`}
+                  />
+                </Field>
+              </div>
+
+              {formError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+                  {formError}
+                </div>
               )}
             </div>
-          )}
+
+            {/* Modal Footer */}
+            <div className="flex flex-col-reverse gap-2 border-t border-slate-200 bg-slate-50 px-5 py-4 dark:border-slate-800 dark:bg-slate-950 sm:flex-row sm:justify-end sm:px-6">
+              <button
+                type="button"
+                onClick={closeForm}
+                disabled={saving}
+                className={secondaryButton}
+              >
+                Cancel
+              </button>
+
+              <button
+                type="submit"
+                disabled={saving}
+                className={primaryButton}
+              >
+                {saving
+                  ? 'Saving...'
+                  : editingId
+                    ? 'Save Changes'
+                    : 'Add Rate'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
-      {showForm && (
-        <form
-          onSubmit={save}
-          className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6"
-        >
-          <h2 className="text-lg font-semibold text-blue-950">
-            {editingId ? 'Edit Rate' : 'New Rate'}
-          </h2>
+      {/* Filters */}
+      <div className={`${panelClass} space-y-4 p-4 sm:p-5`}>
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <SectionHeading>Search & Filters</SectionHeading>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <label className="block text-sm font-medium text-slate-700">
-              Vendor Code *
-              <input
-                name="vendorId"
-                value={form.vendorId}
-                onChange={change}
-                list="vendor-codes"
-                placeholder="e.g. V0223"
-                className={inputClass + ' mt-1'}
-              />
-              <datalist id="vendor-codes">
-                {filters.vendors.map((v) => (
-                  <option key={v.vendorId} value={v.vendorId}>
-                    {v.vendorName}
-                  </option>
-                ))}
-              </datalist>
-            </label>
-
-            <label className="block text-sm font-medium text-slate-700">
-              Category *
-              <input
-                name="category"
-                value={form.category}
-                onChange={change}
-                list="category-list"
-                className={inputClass + ' mt-1'}
-              />
-              <datalist id="category-list">
-                {categoryOptions.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
-            </label>
-
-            <label className="block text-sm font-medium text-slate-700">
-              Product / Model
-              <input
-                name="product"
-                value={form.product}
-                onChange={change}
-                className={inputClass + ' mt-1'}
-              />
-            </label>
-
-            <label className="block text-sm font-medium text-slate-700">
-              Density
-              <input
-                name="density"
-                value={form.density}
-                onChange={change}
-                className={inputClass + ' mt-1'}
-              />
-            </label>
-
-            <label className="block text-sm font-medium text-slate-700">
-              Size
-              <input
-                name="size"
-                value={form.size}
-                onChange={change}
-                placeholder="e.g. 72x36x5"
-                className={inputClass + ' mt-1'}
-              />
-            </label>
-
-            <label className="block text-sm font-medium text-slate-700">
-              Rate Basis
-              <input
-                name="rateBasis"
-                value={form.rateBasis}
-                onChange={change}
-                list="basis-list"
-                className={inputClass + ' mt-1'}
-              />
-              <datalist id="basis-list">
-                {baseBasis.map((b) => (
-                  <option key={b} value={b} />
-                ))}
-              </datalist>
-            </label>
-
-            <label className="block text-sm font-medium text-slate-700">
-              Rate (INR)
-              <input
-                name="rate"
-                value={form.rate}
-                onChange={change}
-                inputMode="decimal"
-                placeholder="Leave empty if not known"
-                className={inputClass + ' mt-1'}
-              />
-            </label>
-
-            <label className="block text-sm font-medium text-slate-700">
-              Notes
-              <input
-                name="notes"
-                value={form.notes}
-                onChange={change}
-                className={inputClass + ' mt-1'}
-              />
-            </label>
-          </div>
-
-          {formError && <p className="text-sm text-red-600">{formError}</p>}
-
-          <div className="flex flex-wrap gap-3">
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-lg bg-amber-400 px-5 py-2.5 text-sm font-semibold text-blue-950 hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
-            >
-              {saving ? 'Saving...' : editingId ? 'Save Changes' : 'Add Rate'}
-            </button>
+          {hasActiveFilters && (
             <button
               type="button"
-              onClick={closeForm}
-              className="rounded-lg border border-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              onClick={clearFilters}
+              className="self-start text-xs font-semibold text-slate-500 underline underline-offset-4 transition hover:text-slate-950 dark:text-slate-400 dark:hover:text-white sm:self-auto"
             >
-              Cancel
+              Clear all filters
             </button>
-          </div>
-        </form>
-      )}
-
-      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <input
-            value={search}
-            onChange={onFilter(setSearch)}
-            placeholder="Search product, size, density"
-            className={inputClass}
-          />
-          <select
-            value={vendorId}
-            onChange={onFilter(setVendorId)}
-            className={inputClass}
-          >
-            <option value="">All vendors</option>
-            {filters.vendors.map((v) => (
-              <option key={v.vendorId} value={v.vendorId}>
-                {v.vendorId} {v.vendorName ? `- ${v.vendorName}` : ''}
-              </option>
-            ))}
-          </select>
-          <select
-            value={category}
-            onChange={onFilter(setCategory)}
-            className={inputClass}
-          >
-            <option value="">All categories</option>
-            {filters.categories.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-          <select
-            value={issue}
-            onChange={onFilter(setIssue)}
-            className={inputClass}
-          >
-            <option value="">All rates</option>
-            <option value="missing">Missing rate only</option>
-            <option value="text">Text rate only</option>
-          </select>
+          )}
         </div>
 
-        <div className="flex items-center justify-between text-xs text-slate-500">
-          <span>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <label className={`mb-1.5 block text-xs font-semibold ${mutedClass}`}>
+              SEARCH
+            </label>
+            <input
+              value={search}
+              onChange={onFilter(setSearch)}
+              placeholder="Product, size, density..."
+              className={inputClass}
+            />
+          </div>
+
+          <div>
+            <label className={`mb-1.5 block text-xs font-semibold ${mutedClass}`}>
+              VENDOR
+            </label>
+            <select
+              value={vendorId}
+              onChange={onFilter(setVendorId)}
+              className={inputClass}
+            >
+              <option value="">All vendors</option>
+              {filters.vendors.map((v) => (
+                <option key={v.vendorId} value={v.vendorId}>
+                  {v.vendorId} {v.vendorName ? `- ${v.vendorName}` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className={`mb-1.5 block text-xs font-semibold ${mutedClass}`}>
+              CATEGORY
+            </label>
+            <select
+              value={category}
+              onChange={onFilter(setCategory)}
+              className={inputClass}
+            >
+              <option value="">All categories</option>
+              {filters.categories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className={`mb-1.5 block text-xs font-semibold ${mutedClass}`}>
+              RATE STATUS
+            </label>
+            <select
+              value={issue}
+              onChange={onFilter(setIssue)}
+              className={inputClass}
+            >
+              <option value="">All rates</option>
+              <option value="missing">Missing rate only</option>
+              <option value="text">Text rate only</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+          <span className={`text-xs ${mutedClass}`}>
             {data.total > 0
               ? `${data.total} rate(s) found · Page ${data.page} of ${data.pages || 1}`
               : loading
                 ? 'Loading rates...'
                 : '0 rates found'}
           </span>
+
           {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={clearFilters}
-              className="font-medium text-blue-900 hover:underline cursor-pointer"
-            >
-              Clear filters
-            </button>
+            <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              Filters applied
+            </span>
           )}
         </div>
       </div>
 
+      {/* Error */}
       {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          {error}
+        <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+          <span className="font-bold">!</span>
+          <span>{error}</span>
         </div>
       )}
 
+      {/* Loading */}
+      {loading && data.items.length === 0 && (
+        <div className={`${panelClass} p-12 text-center`}>
+          <div className="mx-auto mb-3 h-7 w-7 animate-spin rounded-full border-2 border-slate-200 border-t-slate-950 dark:border-slate-700 dark:border-t-white" />
+          <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+            Loading rates...
+          </p>
+        </div>
+      )}
+
+      {/* Empty State */}
       {!loading && !error && data.items.length === 0 && (
-        <div className="rounded-xl border border-slate-200 bg-white py-10 text-center text-sm text-slate-500">
-          No rates found. Use &quot;Import Price List&quot; or &quot;+ Add Rate&quot; to add some.
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-14 text-center dark:border-slate-700 dark:bg-slate-900">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-2xl text-slate-500 dark:bg-slate-800 dark:text-slate-300">
+            ₹
+          </div>
+          <h3 className="text-base font-bold text-slate-950 dark:text-white">
+            No rates found
+          </h3>
+          <p className="mx-auto mt-1 max-w-sm text-sm text-slate-500 dark:text-slate-400">
+            No pricing records match your current filters. Import a price list
+            or add a new rate.
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <button type="button" onClick={openAdd} className={primaryButton}>
+              + Add Rate
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowForm(false)
+                setShowImport(true)
+              }}
+              className={secondaryButton}
+            >
+              Import Price List
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Desktop Table (>= md) */}
+      {/* Desktop Table */}
       {data.items.length > 0 && (
-        <div className="hidden md:block overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-2xs">
-          <table className="w-full text-left text-sm border-collapse">
-            <thead className="bg-blue-950 text-white text-xs uppercase tracking-wider">
-              <tr>
-                <th className="px-4 py-3">Vendor</th>
-                <th className="px-4 py-3">Category</th>
-                <th className="px-4 py-3">Product</th>
-                <th className="px-4 py-3">Density</th>
-                <th className="px-4 py-3">Size</th>
-                <th className="px-4 py-3">Basis</th>
-                <th className="px-4 py-3">Rate</th>
-                <th className="px-4 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {data.items.map((r) => (
-                <tr key={r._id} className="hover:bg-slate-50/80 transition">
-                  <td className="px-4 py-3">
-                    <VendorLabel r={r} />
-                  </td>
-                  <td className="px-4 py-3 text-slate-700">{r.category}</td>
-                  <td className="px-4 py-3 font-medium text-slate-900">
-                    {r.product || '—'}
-                  </td>
-                  <td className="px-4 py-3 text-slate-700">
-                    {r.density || '—'}
-                  </td>
-                  <td className="px-4 py-3 text-slate-700">
-                    {r.size || '—'}
-                  </td>
-                  <td className="px-4 py-3 text-slate-700">
-                    {r.rateBasis || '—'}
-                  </td>
-                  <td className="px-4 py-3">
-                    <RateCell r={r} />
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-right space-x-3">
-                    <button
-                      type="button"
-                      onClick={() => openEdit(r)}
-                      className="text-xs font-semibold text-blue-800 hover:underline cursor-pointer"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => remove(r)}
-                      className="text-xs font-semibold text-red-600 hover:underline cursor-pointer"
-                    >
-                      Delete
-                    </button>
-                  </td>
+        <div className={`hidden md:block ${panelClass}`}>
+          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+            <SectionHeading>Pricing Records</SectionHeading>
+            <span className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              {data.total} Total
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                <tr>
+                  <th className="px-4 py-4 font-bold">Vendor</th>
+                  <th className="px-4 py-4 font-bold">Category</th>
+                  <th className="px-4 py-4 font-bold">Product</th>
+                  <th className="px-4 py-4 font-bold">Density</th>
+                  <th className="px-4 py-4 font-bold">Size</th>
+                  <th className="px-4 py-4 font-bold">Basis</th>
+                  <th className="px-4 py-4 font-bold">Rate</th>
+                  <th className="px-4 py-4 text-right font-bold">Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {data.items.map((r) => (
+                  <tr
+                    key={r._id}
+                    className="transition hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                  >
+                    <td className="px-4 py-4">
+                      <VendorLabel r={r} />
+                    </td>
+                    <td className="px-4 py-4">
+                      <span className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                        {r.category}
+                      </span>
+                    </td>
+                    <td className="px-4 py-4 font-semibold text-slate-900 dark:text-slate-200">
+                      {r.product || '—'}
+                    </td>
+                    <td className="px-4 py-4 text-slate-600 dark:text-slate-300">
+                      {r.density || '—'}
+                    </td>
+                    <td className="px-4 py-4 text-slate-600 dark:text-slate-300">
+                      {r.size || '—'}
+                    </td>
+                    <td className="px-4 py-4 text-slate-600 dark:text-slate-300">
+                      {r.rateBasis || '—'}
+                    </td>
+                    <td className="px-4 py-4">
+                      <RateCell r={r} />
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-4 text-right">
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(r)}
+                          className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-slate-950 hover:bg-slate-950 hover:text-white dark:border-slate-700 dark:text-slate-300 dark:hover:border-white dark:hover:bg-white dark:hover:text-slate-950"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => remove(r)}
+                          className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-600 transition hover:border-red-600 hover:bg-red-600 hover:text-white dark:border-red-900 dark:text-red-400 dark:hover:border-red-500 dark:hover:bg-red-600 dark:hover:text-white"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
-      {/* Mobile Cards (< md) */}
+      {/* Mobile Cards */}
       {data.items.length > 0 && (
         <div className="space-y-3 md:hidden">
+          <div className="flex items-center justify-between px-1">
+            <SectionHeading>Pricing Records</SectionHeading>
+            <span className={`text-xs font-semibold ${mutedClass}`}>
+              {data.total} Total
+            </span>
+          </div>
+
           {data.items.map((r) => (
             <div
               key={r._id}
-              className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5"
+              className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
             >
-              <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start justify-between gap-3">
                 <VendorLabel r={r} />
                 <RateCell r={r} />
               </div>
-              <p className="font-semibold text-sm text-blue-950">
-                {r.product || r.category}
-              </p>
-              <p className="text-xs text-slate-600">
-                {[
-                  r.category,
-                  r.density && `Density ${r.density}`,
-                  r.size,
-                  r.rateBasis,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </p>
+
+              <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
+                <p className="font-bold text-slate-950 dark:text-white">
+                  {r.product || r.category}
+                </p>
+
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {[
+                    r.category,
+                    r.density && `Density ${r.density}`,
+                    r.size,
+                    r.rateBasis,
+                  ]
+                    .filter(Boolean)
+                    .map((value, index) => (
+                      <span
+                        key={`${value}-${index}`}
+                        className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                      >
+                        {value}
+                      </span>
+                    ))}
+                </div>
+              </div>
+
               {r.notes && (
-                <p className="text-xs text-slate-500">{r.notes}</p>
+                <p className="rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                  {r.notes}
+                </p>
               )}
-              <div className="pt-2 border-t border-slate-100 flex gap-2">
+
+              <div className="flex gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => openEdit(r)}
-                  className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-blue-950 hover:bg-slate-50 cursor-pointer"
+                  className="flex-1 rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-bold text-slate-800 transition hover:border-slate-950 hover:bg-slate-950 hover:text-white dark:border-slate-700 dark:text-slate-200 dark:hover:border-white dark:hover:bg-white dark:hover:text-slate-950"
                 >
-                  Edit
+                  Edit Rate
                 </button>
                 <button
                   type="button"
                   onClick={() => remove(r)}
-                  className="flex-1 rounded-lg border border-red-200 bg-red-50/50 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 cursor-pointer"
+                  className="flex-1 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs font-bold text-red-600 transition hover:bg-red-600 hover:text-white dark:border-red-900 dark:bg-red-950/30 dark:text-red-400 dark:hover:bg-red-600 dark:hover:text-white"
                 >
                   Delete
                 </button>
@@ -675,26 +936,30 @@ export default function RateMaster() {
         </div>
       )}
 
+      {/* Pagination */}
       {data.pages > 1 && (
-        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
+        <div className={`${panelClass} flex items-center justify-between gap-3 px-4 py-4 sm:px-5`}>
           <button
             type="button"
             onClick={() => setPage((p) => Math.max(1, p - 1))}
             disabled={page <= 1 || loading}
-            className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+            className={`${secondaryButton} !px-4 !py-2.5 text-xs`}
           >
-            Previous
+            ← Previous
           </button>
-          <span className="text-xs text-slate-600 sm:text-sm">
-            Page <strong>{data.page}</strong> of <strong>{data.pages}</strong>
+
+          <span className="text-center text-xs text-slate-500 dark:text-slate-400 sm:text-sm">
+            Page <strong className="text-slate-950 dark:text-white">{data.page}</strong> of{' '}
+            <strong className="text-slate-950 dark:text-white">{data.pages}</strong>
           </span>
+
           <button
             type="button"
             onClick={() => setPage((p) => Math.min(data.pages, p + 1))}
             disabled={page >= data.pages || loading}
-            className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+            className={`${secondaryButton} !px-4 !py-2.5 text-xs`}
           >
-            Next
+            Next →
           </button>
         </div>
       )}

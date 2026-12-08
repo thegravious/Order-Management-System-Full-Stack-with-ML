@@ -27,6 +27,12 @@ const ORDER_STATUSES = [
   'Completed',
 ];
 
+const CARD_CLASS =
+  'bg-white dark:bg-[#151515] border border-slate-200 dark:border-white/10 rounded-xl p-5 shadow-sm';
+
+const INPUT_CLASS =
+  'w-full px-3 py-2 text-sm text-slate-900 dark:text-white bg-white dark:bg-[#202020] border border-slate-300 dark:border-white/15 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-slate-600 dark:focus:border-white/40';
+
 function pickSettingFields(raw = {}) {
   const cleanObj = {};
   for (const key of Object.keys(DEFAULT_SETTINGS)) {
@@ -65,11 +71,14 @@ export default function Settings() {
     try {
       const res = await fetch(`${API_BASE}/api/settings`, { signal });
       const data = await res.json().catch(() => ({}));
+
       if (!res.ok) {
         throw new Error(data.message || `Failed to load settings (${res.status})`);
       }
+
       const payload = data.settings || data || {};
       const merged = pickSettingFields(payload);
+
       setForm(merged);
       setUsingLocalFallback(false);
       localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(merged));
@@ -80,7 +89,9 @@ export default function Settings() {
         toast.error(err.message || 'Could not reach /api/settings');
       }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -88,7 +99,9 @@ export default function Settings() {
     try {
       const res = await fetch(`${API_BASE}/api/auth/users`);
       if (!res.ok) return;
+
       const data = await res.json();
+
       if (Array.isArray(data.users)) {
         setUsers(data.users);
       }
@@ -99,8 +112,10 @@ export default function Settings() {
 
   useEffect(() => {
     const controller = new AbortController();
+
     fetchSettings(controller.signal);
     loadUsers();
+
     return () => controller.abort();
   }, [fetchSettings, loadUsers]);
 
@@ -119,7 +134,10 @@ export default function Settings() {
         String(form.orderIdPrefix || 'ORD')
           .trim()
           .toUpperCase() || 'ORD',
-      ordersPerPage: Math.min(Math.max(Number(form.ordersPerPage) || 25, 10), 200),
+      ordersPerPage: Math.min(
+        Math.max(Number(form.ordersPerPage) || 25, 10),
+        200
+      ),
       currencySymbol: String(form.currencySymbol || '₹').trim() || '₹',
       notesPlaceholder: String(form.notesPlaceholder || '').trim(),
     };
@@ -141,18 +159,25 @@ export default function Settings() {
       });
 
       const saved = await res.json().catch(() => ({}));
+
       if (!res.ok) {
         throw new Error(saved.message || `Failed to save settings (${res.status})`);
       }
 
-      const finalSettings = pickSettingFields(saved.settings || saved || normalized);
+      const finalSettings = pickSettingFields(
+        saved.settings || saved || normalized
+      );
+
       setForm(finalSettings);
       setUsingLocalFallback(false);
       localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(finalSettings));
+
       toast.success('Settings saved');
     } catch (err) {
       setUsingLocalFallback(true);
-      toast.error(err.message || 'Saved locally only — backend /api/settings failed');
+      toast.error(
+        err.message || 'Saved locally only — backend /api/settings failed'
+      );
     } finally {
       setSaving(false);
     }
@@ -167,6 +192,7 @@ export default function Settings() {
   async function handleCreateUser(e) {
     e.preventDefault();
     setCreatingUser(true);
+
     try {
       const res = await fetch(`${API_BASE}/api/auth/users`, {
         method: 'POST',
@@ -178,15 +204,20 @@ export default function Settings() {
           role: newUserRole,
         }),
       });
+
       const data = await res.json();
+
       if (!res.ok) {
         throw new Error(data.message || 'Failed to create user');
       }
+
       toast.success(`Created ${data.user.role} user: ${data.user.name}`);
+
       setNewUserName('');
       setNewUserEmail('');
       setNewUserPassword('');
       setNewUserRole('staff');
+
       loadUsers();
     } catch (err) {
       toast.error(err.message);
@@ -202,13 +233,17 @@ export default function Settings() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ isActive: !targetUser.isActive }),
       });
+
       const data = await res.json();
+
       if (!res.ok) {
         throw new Error(data.message || 'Failed to update user');
       }
+
       toast.success(
         `${data.user.name} is now ${data.user.isActive ? 'active' : 'inactive'}`
       );
+
       loadUsers();
     } catch (err) {
       toast.error(err.message);
@@ -216,36 +251,40 @@ export default function Settings() {
   }
 
   return (
-    <div className="p-6 max-w-4xl mx-auto space-y-6">
+    <div className="max-w-4xl p-4 mx-auto space-y-6 sm:p-6 text-slate-900 dark:text-slate-100">
+      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold text-slate-900">Settings</h1>
-          <p className="text-sm text-slate-500 mt-0.5">
+          <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">
+            Settings
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
             Configure order workflow, delivery tracking, admin review rules, and users
           </p>
         </div>
 
         {usingLocalFallback && (
-          <span className="px-2.5 py-1 text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200 rounded-full">
+          <span className="px-2.5 py-1 text-xs font-medium bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-400 border border-amber-200 dark:border-amber-500/20 rounded-full">
             Local Browser Storage
           </span>
         )}
       </div>
 
       {loading ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
+        <div className={`${CARD_CLASS} p-8 text-center text-sm text-slate-500 dark:text-slate-400`}>
           Loading settings...
         </div>
       ) : (
         <form onSubmit={handleSave} className="space-y-6">
-          <section className="bg-white border border-slate-200 rounded-xl p-5 shadow-2xs space-y-4">
-            <h2 className="text-sm font-semibold text-slate-900 uppercase tracking-wider">
+          {/* General Settings */}
+          <section className={`${CARD_CLASS} space-y-4`}>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white uppercase tracking-wider">
               General & Order Defaults
             </h2>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block mb-1 text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Business / Workspace Name
                 </label>
                 <input
@@ -253,12 +292,12 @@ export default function Settings() {
                   value={form.companyName}
                   onChange={(e) => handleChange('companyName', e.target.value)}
                   placeholder="e.g. Foam & Mattress OMS"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-slate-600"
+                  className={INPUT_CLASS}
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block mb-1 text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Order ID Prefix
                 </label>
                 <input
@@ -268,12 +307,12 @@ export default function Settings() {
                   onChange={(e) =>
                     handleChange('orderIdPrefix', e.target.value.toUpperCase())
                   }
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-slate-600"
+                  className={`${INPUT_CLASS} font-mono`}
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block mb-1 text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Default New Order Status
                 </label>
                 <select
@@ -281,7 +320,7 @@ export default function Settings() {
                   onChange={(e) =>
                     handleChange('defaultOrderStatus', e.target.value)
                   }
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                  className={INPUT_CLASS}
                 >
                   {ORDER_STATUSES.map((st) => (
                     <option key={st} value={st}>
@@ -292,7 +331,7 @@ export default function Settings() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block mb-1 text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Orders Per Page
                 </label>
                 <input
@@ -301,12 +340,12 @@ export default function Settings() {
                   max={200}
                   value={form.ordersPerPage}
                   onChange={(e) => handleChange('ordersPerPage', e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  className={INPUT_CLASS}
                 />
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block mb-1 text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Default Delivery Notes Placeholder
                 </label>
                 <input
@@ -315,126 +354,84 @@ export default function Settings() {
                   onChange={(e) =>
                     handleChange('notesPlaceholder', e.target.value)
                   }
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  className={INPUT_CLASS}
                 />
               </div>
             </div>
           </section>
 
-          <section className="bg-white border border-slate-200 rounded-xl p-5 shadow-2xs space-y-4">
-            <h2 className="text-sm font-semibold text-slate-900 uppercase tracking-wider">
+          {/* Delivery Rules */}
+          <section className={`${CARD_CLASS} space-y-4`}>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white uppercase tracking-wider">
               Delivery & Admin Review Rules
             </h2>
 
-            <div className="divide-y divide-slate-100 text-sm">
-              <label className="py-3 flex items-center justify-between gap-4 cursor-pointer">
-                <div>
-                  <div className="font-medium text-slate-900">
-                    Auto-set order status to Dispatched on partial delivery
+            <div className="text-sm divide-y divide-slate-100 dark:divide-white/10">
+              {[
+                {
+                  field: 'autoMarkDispatchedOnPartial',
+                  title: 'Auto-set order status to Dispatched on partial delivery',
+                  description:
+                    'Updates status when sent quantity is greater than zero but below ordered quantity',
+                },
+                {
+                  field: 'autoMarkCompletedOnFullDelivery',
+                  title:
+                    'Auto-set order status to Completed when all items are delivered',
+                  description:
+                    'Applies when every line item reaches its ordered quantity without over-delivery',
+                },
+                {
+                  field: 'overDeliveryRequiresAdminReview',
+                  title: 'Lock over-delivered orders Under Review for Admin only',
+                  description:
+                    'Prevents non-admin edits and status changes when sent quantity exceeds ordered quantity',
+                },
+                {
+                  field: 'blockDeleteWhenUnderReview',
+                  title: 'Block deletion of flagged / Under Review orders',
+                  description:
+                    'Stops orders flagged for admin review from moving to Recycle Bin or being deleted',
+                },
+                {
+                  field: 'defaultAdminMode',
+                  title: 'Start session with Admin Mode enabled',
+                  description:
+                    'Sets initial Admin Mode state in order views',
+                },
+              ].map((item) => (
+                <label
+                  key={item.field}
+                  className="flex items-center justify-between gap-4 py-3 cursor-pointer"
+                >
+                  <div>
+                    <div className="font-medium text-slate-900 dark:text-slate-100">
+                      {item.title}
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      {item.description}
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-500">
-                    Updates status when sent quantity is greater than zero but below ordered quantity
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={Boolean(form.autoMarkDispatchedOnPartial)}
-                  onChange={(e) =>
-                    handleChange('autoMarkDispatchedOnPartial', e.target.checked)
-                  }
-                  className="h-4 w-4 rounded border-slate-300 text-slate-900"
-                />
-              </label>
 
-              <label className="py-3 flex items-center justify-between gap-4 cursor-pointer">
-                <div>
-                  <div className="font-medium text-slate-900">
-                    Auto-set order status to Completed when all items are delivered
-                  </div>
-                  <div className="text-xs text-slate-500">
-                    Applies when every line item reaches its ordered quantity without over-delivery
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={Boolean(form.autoMarkCompletedOnFullDelivery)}
-                  onChange={(e) =>
-                    handleChange(
-                      'autoMarkCompletedOnFullDelivery',
-                      e.target.checked
-                    )
-                  }
-                  className="h-4 w-4 rounded border-slate-300 text-slate-900"
-                />
-              </label>
-
-              <label className="py-3 flex items-center justify-between gap-4 cursor-pointer">
-                <div>
-                  <div className="font-medium text-slate-900">
-                    Lock over-delivered orders Under Review for Admin only
-                  </div>
-                  <div className="text-xs text-slate-500">
-                    Prevents non-admin edits and status changes when sent quantity exceeds ordered quantity
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={Boolean(form.overDeliveryRequiresAdminReview)}
-                  onChange={(e) =>
-                    handleChange(
-                      'overDeliveryRequiresAdminReview',
-                      e.target.checked
-                    )
-                  }
-                  className="h-4 w-4 rounded border-slate-300 text-slate-900"
-                />
-              </label>
-
-              <label className="py-3 flex items-center justify-between gap-4 cursor-pointer">
-                <div>
-                  <div className="font-medium text-slate-900">
-                    Block deletion of flagged / Under Review orders
-                  </div>
-                  <div className="text-xs text-slate-500">
-                    Stops orders flagged for admin review from moving to Recycle Bin or being deleted
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={Boolean(form.blockDeleteWhenUnderReview)}
-                  onChange={(e) =>
-                    handleChange('blockDeleteWhenUnderReview', e.target.checked)
-                  }
-                  className="h-4 w-4 rounded border-slate-300 text-slate-900"
-                />
-              </label>
-
-              <label className="py-3 flex items-center justify-between gap-4 cursor-pointer">
-                <div>
-                  <div className="font-medium text-slate-900">
-                    Start session with Admin Mode enabled
-                  </div>
-                  <div className="text-xs text-slate-500">
-                    Sets initial Admin Mode state in order views
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={Boolean(form.defaultAdminMode)}
-                  onChange={(e) =>
-                    handleChange('defaultAdminMode', e.target.checked)
-                  }
-                  className="h-4 w-4 rounded border-slate-300 text-slate-900"
-                />
-              </label>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form[item.field])}
+                    onChange={(e) =>
+                      handleChange(item.field, e.target.checked)
+                    }
+                    className="w-4 h-4 rounded border-slate-300 dark:border-white/20 text-slate-900 dark:text-white focus:ring-slate-500 dark:focus:ring-white/30 shrink-0"
+                  />
+                </label>
+              ))}
             </div>
           </section>
 
+          {/* Actions */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
               onClick={handleResetDefaults}
-              className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition cursor-pointer"
+              className="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#202020] border border-slate-300 dark:border-white/15 hover:bg-slate-50 dark:hover:bg-[#292929] rounded-lg transition cursor-pointer"
             >
               Reset Defaults
             </button>
@@ -442,7 +439,7 @@ export default function Settings() {
             <button
               type="submit"
               disabled={saving}
-              className="px-5 py-2 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition disabled:opacity-50 cursor-pointer"
+              className="px-5 py-2 text-sm font-medium text-white bg-slate-900 dark:bg-white dark:text-black hover:bg-slate-800 dark:hover:bg-slate-200 rounded-lg transition disabled:opacity-50 cursor-pointer"
             >
               {saving ? 'Saving...' : 'Save Settings'}
             </button>
@@ -450,33 +447,39 @@ export default function Settings() {
         </form>
       )}
 
-      <section className="bg-white border border-slate-200 rounded-xl p-5 shadow-2xs space-y-4">
+      {/* User Accounts */}
+      <section className={`${CARD_CLASS} space-y-4`}>
         <div>
-          <h2 className="text-sm font-semibold text-slate-900 uppercase tracking-wider">
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-white uppercase tracking-wider">
             User Accounts (Admin & Staff)
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             Staff users can only access New Order, All Orders, Pending Orders, and Vendors.
           </p>
         </div>
 
-        <form onSubmit={handleCreateUser} className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+        <form
+          onSubmit={handleCreateUser}
+          className="grid grid-cols-1 gap-3 sm:grid-cols-5"
+        >
           <input
             type="text"
             required
             placeholder="Name"
             value={newUserName}
             onChange={(e) => setNewUserName(e.target.value)}
-            className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            className={INPUT_CLASS}
           />
+
           <input
             type="email"
             required
             placeholder="Email"
             value={newUserEmail}
             onChange={(e) => setNewUserEmail(e.target.value)}
-            className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            className={INPUT_CLASS}
           />
+
           <input
             type="password"
             required
@@ -484,50 +487,64 @@ export default function Settings() {
             placeholder="Password (min 6)"
             value={newUserPassword}
             onChange={(e) => setNewUserPassword(e.target.value)}
-            className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            className={INPUT_CLASS}
           />
+
           <select
             value={newUserRole}
             onChange={(e) => setNewUserRole(e.target.value)}
-            className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+            className={INPUT_CLASS}
           >
             <option value="staff">Staff</option>
             <option value="admin">Admin</option>
           </select>
+
           <button
             type="submit"
             disabled={creatingUser}
-            className="px-4 py-2 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg disabled:opacity-50 cursor-pointer"
+            className="px-4 py-2 text-sm font-medium text-white bg-slate-900 dark:bg-white dark:text-black hover:bg-slate-800 dark:hover:bg-slate-200 rounded-lg disabled:opacity-50 cursor-pointer transition"
           >
             {creatingUser ? 'Adding...' : 'Add User'}
           </button>
         </form>
 
-        <div className="divide-y divide-slate-100 border-t border-slate-100 text-sm">
-          {users.map((u) => (
-            <div key={u.id} className="py-2.5 flex items-center justify-between gap-3">
-              <div>
-                <div className="font-medium text-slate-900">
-                  {u.name}{' '}
-                  <span className="ml-1.5 px-2 py-0.5 text-[11px] uppercase rounded bg-slate-100 text-slate-700">
-                    {u.role}
-                  </span>
-                </div>
-                <div className="text-xs text-slate-500">{u.email}</div>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleToggleUserActive(u)}
-                className={`px-2.5 py-1 text-xs font-medium rounded border cursor-pointer ${
-                  u.isActive
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    : 'bg-slate-100 text-slate-600 border-slate-200'
-                }`}
-              >
-                {u.isActive ? 'Active' : 'Inactive'}
-              </button>
+        <div className="text-sm border-t border-slate-100 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/10">
+          {users.length === 0 ? (
+            <div className="py-5 text-sm text-center text-slate-500 dark:text-slate-400">
+              No users found.
             </div>
-          ))}
+          ) : (
+            users.map((u) => (
+              <div
+                key={u.id}
+                className="flex items-center justify-between gap-3 py-3"
+              >
+                <div className="min-w-0">
+                  <div className="font-medium text-slate-900 dark:text-slate-100">
+                    {u.name}{' '}
+                    <span className="ml-1.5 px-2 py-0.5 text-[11px] uppercase rounded bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-300">
+                      {u.role}
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    {u.email}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleToggleUserActive(u)}
+                  className={`px-2.5 py-1 text-xs font-medium rounded border cursor-pointer transition ${
+                    u.isActive
+                      ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/20'
+                      : 'bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-white/10'
+                  }`}
+                >
+                  {u.isActive ? 'Active' : 'Inactive'}
+                </button>
+              </div>
+            ))
+          )}
         </div>
       </section>
     </div>

@@ -145,7 +145,7 @@ export default function OcrResultPanel({
 
         </div>
 
-        {/* IMAGE */}
+        {/* IMAGE — 30vw base width with automatic height */}
         {imageUrl ? (
           <div className="max-h-[75vh] min-h-40 overflow-auto bg-white p-2">
 
@@ -153,10 +153,11 @@ export default function OcrResultPanel({
               src={imageUrl}
               alt={currentImage?.originalName || 'Uploaded order slip'}
               style={{
-                width: `${zoom * 100}%`,
+                width: `calc(30vw * ${zoom})`,
+                height: 'auto',
                 maxWidth: 'none',
               }}
-              className="h-auto object-contain"
+              className="object-contain"
             />
 
           </div>

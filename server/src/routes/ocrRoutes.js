@@ -1,13 +1,23 @@
-
 import { Router } from 'express';
+import multer from 'multer';
 import sharp from 'sharp';
 import { GoogleGenAI } from '@google/genai';
 import { getImageBufferFromGridFS } from '../services/gridfsService.js';
+import { attachOcrProvider } from '../middleware/adminOnlyOcr.js';
+import { extractSlipWithCustomOcr } from '../services/customOcrService.js';
 
 const router = Router();
+const upload = multer({ storage: multer.memoryStorage() });
 
-const PRIMARY_MODEL = 'gemini-3.5-flash-lite';
-const FALLBACK_MODEL = 'gemini-3.8-flash';
+const PRIMARY_MODEL =
+  process.env.GEMINI_OCR_MODEL || 'gemini-3.5-flash-lite';
+const FALLBACK_MODEL =
+  process.env.GEMINI_OCR_FALLBACK_MODEL || 'gemini-3.8-flash';
+const GEMINI_TIMEOUT_MS = Number(process.env.GEMINI_OCR_TIMEOUT_MS || 25000);
+const OCR_CONCURRENCY = Math.max(
+  1,
+  Math.min(4, Number(process.env.OCR_CONCURRENCY || 2))
+);
 
 function getAiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -19,7 +29,7 @@ function getAiClient() {
   return new GoogleGenAI({ apiKey });
 }
 
-// Prepare GridFS image for Gemini.
+// Prepare GridFS image for Gemini with fast payload sizing.
 async function prepareImagePart(imageBuffer) {
   if (!Buffer.isBuffer(imageBuffer) || imageBuffer.length === 0) {
     throw new Error('Invalid or empty image buffer');
@@ -28,12 +38,12 @@ async function prepareImagePart(imageBuffer) {
   const processedImage = await sharp(imageBuffer)
     .rotate()
     .resize({
-      width: 2000,
-      height: 2000,
+      width: 1280,
+      height: 1280,
       fit: 'inside',
       withoutEnlargement: true,
     })
-    .jpeg({ quality: 85 })
+    .jpeg({ quality: 75 })
     .toBuffer();
 
   return {
@@ -42,6 +52,38 @@ async function prepareImagePart(imageBuffer) {
       data: processedImage.toString('base64'),
     },
   };
+}
+
+function withTimeout(promise, ms, label = 'Gemini OCR') {
+  let timer;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms`));
+    }, ms);
+  });
+
+  return Promise.race([promise, timeoutPromise]).finally(() =>
+    clearTimeout(timer)
+  );
+}
+
+async function mapWithConcurrency(list, limit, worker) {
+  const output = new Array(list.length);
+  let nextIndex = 0;
+
+  async function runner() {
+    while (nextIndex < list.length) {
+      const current = nextIndex++;
+      output[current] = await worker(list[current], current);
+    }
+  }
+
+  const workers = Array.from(
+    { length: Math.min(limit, list.length) },
+    () => runner()
+  );
+  await Promise.all(workers);
+  return output;
 }
 
 const OCR_PROMPT = `
@@ -100,9 +142,9 @@ Return valid JSON only, using this exact structure:
   "rawText": "Complete readable text from the slip",
   "rows": [
     {
-      "description": "32P Foam",
+      "description": "Pure Foam",
       "size": "90x91x125m",
-      "density": "32",
+      "density": "032",
       "quantity": 1,
       "unit": "PIECE",
       "rawLine": "Original handwritten entry"
@@ -120,6 +162,69 @@ Additional rules:
 - If no product entries are visible, return an empty rows array.
 - Return no Markdown or explanations.
 `;
+
+// Normalize density for matching.
+// 32, 032, 32D and 32P should match as 032.
+function normalizeDensity(value) {
+  const raw = String(value || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[DP]$/i, '')
+    .replace(/\s/g, '');
+
+  if (/^\d+$/.test(raw)) {
+    return raw.padStart(3, '0');
+  }
+
+  return raw;
+}
+
+function normalizeDescription(value) {
+  return String(value || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+function normalizeSize(value) {
+  return String(value || '')
+    .trim()
+    .replace(/[×X]/g, 'x')
+    .replace(/\s+/g, '')
+    .toLowerCase();
+}
+
+function normalizeUnit(value) {
+  const unit = String(value || '')
+    .trim()
+    .toUpperCase();
+
+  if (['PC', 'PCS', 'PIECE', 'PIECES'].includes(unit)) {
+    return 'PIECE';
+  }
+
+  if (['BD', 'BDS', 'BUNDLE', 'BUNDLES'].includes(unit)) {
+    return 'BUNDLE';
+  }
+
+  return unit;
+}
+
+function getNumericQuantity(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+
+  const raw = String(value ?? '').trim();
+
+  if (!raw || !/^\d+(?:\.\d+)?$/.test(raw)) {
+    return null;
+  }
+
+  const quantity = Number(raw);
+
+  return Number.isFinite(quantity) ? quantity : null;
+}
 
 function parseOcrJson(text, filename, modelUsed) {
   const cleaned = String(text || '')
@@ -150,7 +255,9 @@ function parseOcrJson(text, filename, modelUsed) {
     ? parsed.rows.map((item) => ({
         description: String(item?.description || '').trim(),
         size: String(item?.size || '').trim(),
-        density: String(item?.density || '').replace(/p$/i, '').trim(),
+        density: String(item?.density || '')
+          .replace(/[DP]$/i, '')
+          .trim(),
         quantity:
           typeof item?.quantity === 'number'
             ? item.quantity
@@ -178,44 +285,297 @@ function parseOcrJson(text, filename, modelUsed) {
   };
 }
 
-async function runSingleSlipOcr(ai, filename) {
+function mapCustomItemToRow(item, filename, modelUsed) {
+  const unitUpper = normalizeUnit(item?.pieceOrBundle || item?.unit || 'BUNDLE');
+  const unit = ['PIECE', 'BUNDLE'].includes(unitUpper) ? unitUpper : 'UNCLEAR';
+  const rawLine = [
+    item?.pieceOrBundle,
+    item?.dimensions,
+    item?.productDescription,
+    item?.orderedQty,
+    item?.type,
+    item?.density,
+  ]
+    .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
+    .join(' | ');
+
+  return {
+    description: String(item?.productDescription || item?.type || '').trim(),
+    size: String(item?.dimensions || '').trim(),
+    density: String(item?.density || '')
+      .replace(/[DP]$/i, '')
+      .trim(),
+    quantity:
+      typeof item?.orderedQty === 'number'
+        ? item.orderedQty
+        : Number(item?.orderedQty || 0),
+    unit,
+    rawLine,
+    ocr: {
+      sourceFilename: filename,
+      rawLine,
+      modelUsed,
+    },
+  };
+}
+
+// Check whether a row contains enough reliable information to group.
+function canGroupRow(row) {
+  const description = normalizeDescription(row.description);
+  const size = normalizeSize(row.size);
+  const density = normalizeDensity(row.density);
+  const unit = normalizeUnit(row.unit);
+  const quantity = getNumericQuantity(row.quantity);
+
+  if (!description || !size || !density || !unit) {
+    return false;
+  }
+
+  if (
+    ['unclear', 'unknown', 'n/a'].includes(description) ||
+    ['unclear', 'unknown', 'n/a'].includes(size) ||
+    ['unclear', 'unknown', 'n/a'].includes(density) ||
+    ['UNCLEAR', 'UNKNOWN', 'N/A'].includes(unit)
+  ) {
+    return false;
+  }
+
+  if (!['PIECE', 'BUNDLE'].includes(unit)) {
+    return false;
+  }
+
+  if (quantity === null) {
+    return false;
+  }
+
+  return true;
+}
+
+// Create a consistent matching key for identical products.
+function getGroupingKey(row) {
+  return JSON.stringify([
+    normalizeDescription(row.description),
+    normalizeSize(row.size),
+    normalizeDensity(row.density),
+    normalizeUnit(row.unit),
+  ]);
+}
+
+// Consolidate identical products without deleting original entries.
+function groupProductRows(rows = []) {
+  const groups = new Map();
+  const groupedRows = [];
+
+  for (const row of rows) {
+    if (!canGroupRow(row)) {
+      groupedRows.push({
+        ...row,
+        quantity: row.quantity,
+        sources: [
+          {
+            filename: row.ocr?.sourceFilename || '',
+            rawLine: row.rawLine || '',
+            quantity: row.quantity,
+          },
+        ],
+        sourceCount: 1,
+        grouped: false,
+      });
+
+      continue;
+    }
+
+    const key = getGroupingKey(row);
+    const quantity = getNumericQuantity(row.quantity);
+
+    if (!groups.has(key)) {
+      const group = {
+        ...row,
+        quantity: 0,
+        sources: [],
+        sourceCount: 0,
+        grouped: true,
+      };
+
+      groups.set(key, group);
+      groupedRows.push(group);
+    }
+
+    const group = groups.get(key);
+
+    group.quantity += quantity;
+    group.sources.push({
+      filename: row.ocr?.sourceFilename || '',
+      rawLine: row.rawLine || '',
+      quantity,
+    });
+    group.sourceCount += 1;
+  }
+
+  return groupedRows;
+}
+
+async function runCustomSlipOcr(imageBuffer, filename) {
+  const custom = await extractSlipWithCustomOcr({
+    buffer: imageBuffer,
+    originalname: filename,
+    mimetype: 'image/jpeg',
+  });
+
+  const engineName = custom.engine || 'PaddleOCR + OpenCV + RapidFuzz';
+  const rows = (custom.items || []).map((item) =>
+    mapCustomItemToRow(item, filename, engineName)
+  );
+
+  return {
+    filename,
+    provider: 'custom',
+    rawText: custom.rawText || '',
+    rows,
+    unmatched: Array.isArray(custom.meta?.unmatched) ? custom.meta.unmatched : [],
+    modelUsed: engineName,
+  };
+}
+
+async function runGeminiSlipOcr(ai, imageBuffer, filename) {
+  const imagePart = await prepareImagePart(imageBuffer);
+  const contents = [imagePart, OCR_PROMPT];
+
   try {
-    const imageBuffer = await getImageBufferFromGridFS(filename);
-    const imagePart = await prepareImagePart(imageBuffer);
-
-    const contents = [imagePart, OCR_PROMPT];
-
-    try {
-      const response = await ai.models.generateContent({
+    const response = await withTimeout(
+      ai.models.generateContent({
         model: PRIMARY_MODEL,
         contents,
-      });
+      }),
+      GEMINI_TIMEOUT_MS,
+      `${PRIMARY_MODEL} (${filename})`
+    );
 
-      return parseOcrJson(response.text, filename, PRIMARY_MODEL);
-    } catch (primaryError) {
-      console.error('Primary OCR model failed:', primaryError.message);
+    return {
+      ...parseOcrJson(response.text, filename, PRIMARY_MODEL),
+      provider: 'gemini',
+    };
+  } catch (primaryError) {
+    console.error(
+      `Primary OCR model failed for ${filename}:`,
+      primaryError.message
+    );
 
-      const fallbackResponse = await ai.models.generateContent({
+    const fallbackResponse = await withTimeout(
+      ai.models.generateContent({
         model: FALLBACK_MODEL,
         contents,
-      });
+      }),
+      GEMINI_TIMEOUT_MS,
+      `${FALLBACK_MODEL} (${filename})`
+    );
 
-      return parseOcrJson(
-        fallbackResponse.text,
-        filename,
-        FALLBACK_MODEL
-      );
+    return {
+      ...parseOcrJson(fallbackResponse.text, filename, FALLBACK_MODEL),
+      provider: 'gemini',
+    };
+  }
+}
+
+async function runSingleSlipOcr(ai, filename, provider, fallbackToGemini) {
+  try {
+    const imageBuffer = await getImageBufferFromGridFS(filename);
+
+    if (provider === 'custom') {
+      try {
+        return await runCustomSlipOcr(imageBuffer, filename);
+      } catch (customErr) {
+        console.error(
+          `Custom ML OCR failed for ${filename}:`,
+          customErr.message
+        );
+        if (!fallbackToGemini) {
+          return {
+            filename,
+            provider: 'custom',
+            rawText: '',
+            rows: [],
+            unmatched: [`Custom ML OCR failed: ${customErr.message}`],
+            modelUsed: 'PaddleOCR + OpenCV + RapidFuzz',
+          };
+        }
+      }
     }
+
+    const geminiClient = ai || getAiClient();
+    return await runGeminiSlipOcr(geminiClient, imageBuffer, filename);
   } catch (error) {
     console.error(`OCR failed for ${filename}:`, error);
 
     return {
       filename,
+      provider,
       rawText: '',
       rows: [],
       unmatched: [`Image processing failed: ${error.message}`],
       modelUsed: '',
     };
+  }
+}
+
+async function handleDirectExtract(req, res) {
+  try {
+    const provider = req.ocrConfig?.provider || 'gemini';
+
+    let imageBuffer = req.file?.buffer;
+    let filename = req.file?.originalname || 'uploaded-slip.jpg';
+
+    if (!imageBuffer && req.body?.filename) {
+      filename = String(req.body.filename);
+      imageBuffer = await getImageBufferFromGridFS(filename);
+    }
+
+    if (!Buffer.isBuffer(imageBuffer) || imageBuffer.length === 0) {
+      return res.status(400).json({
+        message:
+          'No slip image provided (upload field "image" or pass "filename")',
+      });
+    }
+
+    if (provider === 'custom') {
+      const custom = await extractSlipWithCustomOcr({
+        buffer: imageBuffer,
+        originalname: filename,
+        mimetype: req.file?.mimetype || 'image/jpeg',
+      });
+
+      const engineName = custom.engine || 'PaddleOCR + OpenCV + RapidFuzz';
+      const rows = (custom.items || []).map((item) =>
+        mapCustomItemToRow(item, filename, engineName)
+      );
+
+      return res.json({
+        provider: 'custom',
+        engine: engineName,
+        items: custom.items || [],
+        rows,
+        rawText: custom.rawText || '',
+        meta: custom.meta || {},
+      });
+    }
+
+    const ai = getAiClient();
+    const geminiResult = await runGeminiSlipOcr(ai, imageBuffer, filename);
+
+    return res.json({
+      provider: 'gemini',
+      engine: geminiResult.modelUsed || PRIMARY_MODEL,
+      items: [],
+      rows: geminiResult.rows || [],
+      rawText: geminiResult.rawText || '',
+      meta: { unmatched: geminiResult.unmatched || [] },
+    });
+  } catch (error) {
+    console.error('Direct OCR extract error:', error);
+    const status = Number(error?.statusCode) || 500;
+    return res.status(status).json({
+      message: error.message || 'Direct OCR extract failed',
+    });
   }
 }
 
@@ -231,18 +591,28 @@ async function handleOcrProcess(req, res) {
       });
     }
 
-    const ai = getAiClient();
-    const results = [];
+    const provider = req.ocrConfig?.provider || 'gemini';
+    const fallbackToGemini =
+      String(process.env.OCR_FALLBACK_TO_GEMINI || 'false').toLowerCase() ===
+      'true';
 
-    for (const filename of filenames) {
-      const slipResult = await runSingleSlipOcr(ai, filename);
-      results.push(slipResult);
-    }
+    const ai = provider === 'gemini' || fallbackToGemini ? getAiClient() : null;
+
+    const results = await mapWithConcurrency(
+      filenames,
+      OCR_CONCURRENCY,
+      (filename) =>
+        runSingleSlipOcr(ai, filename, provider, fallbackToGemini)
+    );
 
     const rows = results.flatMap((result) => result.rows || []);
-    const unmatched = results.flatMap(
-      (result) => result.unmatched || []
-    );
+    const groupedRows = groupProductRows(rows);
+    const unmatched = results.flatMap((result) => result.unmatched || []);
+    const engine =
+      results[0]?.modelUsed ||
+      (provider === 'custom'
+        ? 'PaddleOCR + OpenCV + RapidFuzz'
+        : PRIMARY_MODEL);
 
     const rawText = results
       .map((result, index) =>
@@ -254,21 +624,43 @@ async function handleOcrProcess(req, res) {
       .join('\n\n');
 
     return res.json({
+      provider,
+      engine,
       results,
       rows,
+      groupedRows,
       unmatched,
       rawText,
+      summary: {
+        totalSlips: results.length,
+        totalOriginalRows: rows.length,
+        totalGroupedRows: groupedRows.length,
+        successfullyProcessedSlips: results.filter(
+          (result) => result.rows.length > 0
+        ).length,
+        failedSlips: results.filter((result) =>
+          result.unmatched.some((item) =>
+            String(item).startsWith('Image processing failed:')
+          )
+        ).length,
+      },
     });
   } catch (error) {
     console.error('OCR processing error:', error);
-
-    return res.status(500).json({
+    const status = Number(error?.statusCode) || 500;
+    return res.status(status).json({
       message: error.message || 'OCR processing failed',
     });
   }
 }
 
-router.post('/process', handleOcrProcess);
-router.post('/', handleOcrProcess);
+router.post(
+  '/extract',
+  attachOcrProvider,
+  upload.single('image'),
+  handleDirectExtract
+);
+router.post('/process', attachOcrProvider, handleOcrProcess);
+router.post('/', attachOcrProvider, handleOcrProcess);
 
 export default router;
