@@ -157,13 +157,7 @@ def extract_candidates(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def row_to_text(row: Dict[str, Any]) -> str:
     return normalize_text(
-        " ".join(
-            [
-                str(row.get("description") or row.get("productDescription") or row.get("name") or ""),
-                str(row.get("size") or row.get("dimensions") or ""),
-                normalize_density(row.get("density")),
-            ]
-        )
+        str(row.get("description") or row.get("productDescription") or row.get("name") or "")
     )
 
 
@@ -233,31 +227,38 @@ async def correct_rows(payload: Dict[str, Any]) -> Dict[str, Any]:
             best_score = float(scores[best_idx])
             best_cand = candidates[best_idx]
 
+            row_desc = str(
+                row_dict.get("description") or row_dict.get("productDescription") or ""
+            ).strip()
+            row_size = str(row_dict.get("size") or row_dict.get("dimensions") or "").strip()
             row_density = normalize_density(row_dict.get("density"))
+            row_unit = str(row_dict.get("unit") or "").strip()
+            row_qty = parse_positive_quantity(
+                row_dict.get("quantity") or row_dict.get("orderedQty") or row_dict.get("qty")
+            )
+
+            cand_desc = str(best_cand.get("description") or "").strip()
+            cand_size = str(best_cand.get("size") or best_cand.get("dimensions") or "").strip()
             cand_density = normalize_density(best_cand.get("density"))
-            row_size = normalize_size(row_dict.get("size") or row_dict.get("dimensions"))
-            cand_size = normalize_size(best_cand.get("size") or best_cand.get("dimensions"))
+            cand_unit = str(best_cand.get("unit") or "").strip()
+            cand_qty = parse_positive_quantity(best_cand.get("quantity"))
 
             adjusted_score = best_score
             if row_density and cand_density and row_density == cand_density:
                 adjusted_score = min(1.0, adjusted_score + 0.08)
-            if row_size and cand_size and row_size == cand_size:
+            if row_size and cand_size and normalize_size(row_size) == normalize_size(cand_size):
                 adjusted_score = min(1.0, adjusted_score + 0.08)
 
             matched = adjusted_score >= threshold
             chosen = best_cand if matched else None
 
-            row_qty = parse_positive_quantity(
-                row_dict.get("quantity") or row_dict.get("orderedQty") or row_dict.get("qty")
-            )
-            chosen_qty = parse_positive_quantity(chosen.get("quantity")) if chosen else None
-            resolved_qty = chosen_qty if chosen_qty is not None else row_qty
+            resolved_qty = row_qty if row_qty is not None else (cand_qty if chosen else None)
 
             corrected_obj: Dict[str, Any] = {
-                "description": chosen.get("description") if chosen else row_dict.get("description", ""),
-                "size": chosen.get("size") if chosen else row_dict.get("size", ""),
-                "density": chosen.get("density") if chosen else row_dict.get("density", ""),
-                "unit": chosen.get("unit") if chosen and chosen.get("unit") else row_dict.get("unit", ""),
+                "description": (cand_desc if chosen and cand_desc else row_desc),
+                "size": (row_size or (cand_size if chosen else "")),
+                "density": (row_density or (cand_density if chosen else "")),
+                "unit": (row_unit or (cand_unit if chosen else "")),
             }
             if resolved_qty is not None:
                 corrected_obj["quantity"] = resolved_qty
