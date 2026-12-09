@@ -1,8 +1,6 @@
-
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'react-toastify';
-
-const API_BASE = import.meta.env.VITE_API_URL || '';
+import { useAuth } from '../context/AuthContext';
 
 const ORDER_STATUSES = [
   'Received',
@@ -104,6 +102,8 @@ function MetricCard({
 }
 
 export default function Reports() {
+  const { authFetch } = useAuth();
+
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [vendorId, setVendorId] = useState('');
@@ -120,14 +120,22 @@ export default function Reports() {
 
     async function loadVendors() {
       try {
-        const res = await fetch(`${API_BASE}/api/vendors`);
+        const res = await authFetch('/api/vendors?limit=500');
 
         if (!res.ok) return;
 
         const data = await res.json();
 
-        if (!ignore && Array.isArray(data)) {
-          setVendors(data);
+        const list = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.vendors)
+            ? data.vendors
+            : Array.isArray(data?.items)
+              ? data.items
+              : [];
+
+        if (!ignore) {
+          setVendors(list);
         }
       } catch {
         // Non-blocking filter load
@@ -139,7 +147,7 @@ export default function Reports() {
     return () => {
       ignore = true;
     };
-  }, []);
+  }, [authFetch]);
 
   const fetchReportOrders = useCallback(
     async (signal) => {
@@ -157,8 +165,8 @@ export default function Reports() {
         if (fromDate) params.set('from', fromDate);
         if (toDate) params.set('to', toDate);
 
-        const res = await fetch(
-          `${API_BASE}/api/orders?${params.toString()}`,
+        const res = await authFetch(
+          `/api/orders?${params.toString()}`,
           { signal }
         );
 
@@ -183,7 +191,7 @@ export default function Reports() {
         }
       }
     },
-    [vendorId, category, status, fromDate, toDate]
+    [authFetch, vendorId, category, status, fromDate, toDate]
   );
 
   useEffect(() => {

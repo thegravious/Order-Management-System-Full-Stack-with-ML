@@ -3,7 +3,16 @@ import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { useAuth } from '../context/AuthContext';
 
-const API_BASE = import.meta.env.VITE_API_URL || '';
+const RAW_API_BASE =
+  import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || '';
+const API_BASE = String(RAW_API_BASE).trim().replace(/\/+$/, '');
+
+function buildApiUrl(path = '') {
+  const cleanPath = String(path || '').startsWith('/')
+    ? String(path)
+    : `/${String(path || '')}`;
+  return `${API_BASE}${cleanPath}`;
+}
 
 export default function Login() {
   const navigate = useNavigate();
@@ -25,7 +34,7 @@ export default function Login() {
     let ignore = false;
     async function checkBootstrap() {
       try {
-        const res = await fetch(`${API_BASE}/api/auth/bootstrap-status`);
+        const res = await fetch(buildApiUrl('/api/auth/bootstrap-status'));
         if (!res.ok) return;
         const data = await res.json();
         if (!ignore && typeof data.hasUsers === 'boolean') {
@@ -49,7 +58,7 @@ export default function Login() {
       const endpoint = hasUsers ? '/api/auth/login' : '/api/auth/setup-admin';
       const payload = hasUsers ? { email, password } : { name, email, password };
 
-      const res = await fetch(`${API_BASE}${endpoint}`, {
+      const res = await fetch(buildApiUrl(endpoint), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

@@ -7,11 +7,20 @@ import {
   useState,
 } from 'react';
 
-const API_BASE = import.meta.env.VITE_API_URL || '';
+const RAW_API_BASE =
+  import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || '';
+const API_BASE = String(RAW_API_BASE).trim().replace(/\/+$/, '');
 const TOKEN_KEY = 'oms_token';
 const USER_KEY = 'oms_user';
 
 const AuthContext = createContext(null);
+
+function resolveApiUrl(url = '') {
+  const value = String(url || '');
+  if (/^https?:\/\//i.test(value)) return value;
+  const normalizedPath = value.startsWith('/') ? value : `/${value}`;
+  return `${API_BASE}${normalizedPath}`;
+}
 
 function loadStoredUser() {
   try {
@@ -53,22 +62,25 @@ export function AuthProvider({ children }) {
     let ignore = false;
 
     async function verifySession() {
-      if (!token) {
+      const currentToken = token || localStorage.getItem(TOKEN_KEY) || '';
+      if (!currentToken) {
         if (!ignore) setInitializing(false);
         return;
       }
 
       try {
-        const res = await fetch(`${API_BASE}/api/auth/me`, {
+        const res = await fetch(resolveApiUrl('/api/auth/me'), {
           headers: {
-            Authorization: `Bearer ${token}`,
+            Authorization: `Bearer ${currentToken}`,
           },
         });
 
-        if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
           if (!ignore) logout();
           return;
         }
+
+        if (!res.ok) return;
 
         const data = await res.json();
         if (!ignore && data.user) {
@@ -91,14 +103,15 @@ export function AuthProvider({ children }) {
   const authFetch = useCallback(
     async (url, options = {}) => {
       const headers = new Headers(options.headers || {});
-      if (token && !headers.has('Authorization')) {
-        headers.set('Authorization', `Bearer ${token}`);
+      const activeToken = token || localStorage.getItem(TOKEN_KEY) || '';
+      if (activeToken && !headers.has('Authorization')) {
+        headers.set('Authorization', `Bearer ${activeToken}`);
       }
       if (user?.role === 'admin' && !headers.has('x-user-role')) {
         headers.set('x-user-role', 'admin');
       }
 
-      const res = await fetch(`${API_BASE}${url}`, {
+      const res = await fetch(resolveApiUrl(url), {
         ...options,
         headers,
       });
@@ -120,6 +133,7 @@ export function AuthProvider({ children }) {
       isAdmin: user?.role === 'admin',
       isAuthenticated: Boolean(token && user),
       initializing,
+      apiBase: API_BASE,
       persistSession,
       logout,
       authFetch,

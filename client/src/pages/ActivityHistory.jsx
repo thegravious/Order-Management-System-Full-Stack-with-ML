@@ -1,5 +1,5 @@
-
 import React, { useCallback, useEffect, useState } from 'react';
+import { useAuth } from '../context/AuthContext';
 
 async function parseJsonSafe(res) {
   const text = await res.text();
@@ -53,6 +53,8 @@ function formatTimestamp(value) {
 }
 
 export default function ActivityHistory() {
+  const { authFetch } = useAuth();
+
   const [activities, setActivities] = useState([]);
   const [entityType, setEntityType] = useState('all');
   const [search, setSearch] = useState('');
@@ -76,7 +78,7 @@ export default function ActivityHistory() {
 
       params.set('limit', '150');
 
-      const res = await fetch(
+      const res = await authFetch(
         `/api/activity?${params.toString()}`
       );
 
@@ -101,7 +103,7 @@ export default function ActivityHistory() {
     } finally {
       setLoading(false);
     }
-  }, [entityType, search]);
+  }, [authFetch, entityType, search]);
 
   useEffect(() => {
     loadActivities();

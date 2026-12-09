@@ -1,9 +1,6 @@
-
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'react-toastify';
 import { useAuth } from '../context/AuthContext';
-
-const API_BASE = import.meta.env.VITE_API_URL || '';
 
 const EMPTY_FORM = {
   vendorId: '',
@@ -122,7 +119,7 @@ const labelClass =
   'mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400';
 
 export default function Vendors() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, authFetch } = useAuth();
 
   const [vendors, setVendors] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -135,34 +132,37 @@ export default function Vendors() {
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState({});
 
-  const fetchVendors = useCallback(async (isRefresh = false) => {
-    try {
-      if (isRefresh) setRefreshing(true);
-      else setLoading(true);
+  const fetchVendors = useCallback(
+    async (isRefresh = false) => {
+      try {
+        if (isRefresh) setRefreshing(true);
+        else setLoading(true);
 
-      const res = await fetch(`${API_BASE}/api/vendors?limit=500`);
-      const data = await parseJsonSafe(res);
+        const res = await authFetch('/api/vendors?limit=500');
+        const data = await parseJsonSafe(res);
 
-      if (!res.ok) {
-        throw new Error(data.message || 'Failed to load vendors.');
+        if (!res.ok) {
+          throw new Error(data.message || 'Failed to load vendors.');
+        }
+
+        const list = Array.isArray(data)
+          ? data
+          : Array.isArray(data.vendors)
+            ? data.vendors
+            : Array.isArray(data.items)
+              ? data.items
+              : [];
+
+        setVendors(list);
+      } catch (err) {
+        toast.error(err.message || 'Unable to load vendors.');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
       }
-
-      const list = Array.isArray(data)
-        ? data
-        : Array.isArray(data.vendors)
-          ? data.vendors
-          : Array.isArray(data.items)
-            ? data.items
-            : [];
-
-      setVendors(list);
-    } catch (err) {
-      toast.error(err.message || 'Unable to load vendors.');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+    },
+    [authFetch]
+  );
 
   useEffect(() => {
     fetchVendors();
@@ -249,11 +249,11 @@ export default function Vendors() {
       const isEditing = Boolean(editingVendor);
       const vendorKey = editingVendor?._id || editingVendor?.id;
 
-      const url = isEditing
-        ? `${API_BASE}/api/vendors/${vendorKey}`
-        : `${API_BASE}/api/vendors`;
+      const path = isEditing
+        ? `/api/vendors/${encodeURIComponent(vendorKey)}`
+        : '/api/vendors';
 
-      const res = await fetch(url, {
+      const res = await authFetch(path, {
         method: isEditing ? 'PUT' : 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -301,24 +301,27 @@ export default function Vendors() {
     }
 
     const id = vendor._id || vendor.id || vendor.vendorId;
+    const primaryKey = vendor._id || vendor.id;
 
     try {
       setDeleting((prev) => ({ ...prev, [id]: true }));
 
-      let res = await fetch(`${API_BASE}/api/vendors/${vendor._id || vendor.id}`, {
-        method: 'DELETE',
-      });
+      let res = primaryKey
+        ? await authFetch(`/api/vendors/${encodeURIComponent(primaryKey)}`, {
+            method: 'DELETE',
+          })
+        : null;
 
-      if (res.status === 404 && vendor.vendorId) {
-        res = await fetch(
-          `${API_BASE}/api/vendors/${encodeURIComponent(vendor.vendorId)}`,
+      if ((!res || res.status === 404) && vendor.vendorId) {
+        res = await authFetch(
+          `/api/vendors/${encodeURIComponent(vendor.vendorId)}`,
           { method: 'DELETE' }
         );
       }
 
-      const data = await parseJsonSafe(res);
+      const data = res ? await parseJsonSafe(res) : {};
 
-      if (!res.ok) {
+      if (!res || !res.ok) {
         throw new Error(data.message || 'Failed to delete vendor.');
       }
 

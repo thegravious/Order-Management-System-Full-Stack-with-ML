@@ -1,4 +1,3 @@
-
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 
@@ -12,26 +11,39 @@ export default function AuthenticatedImage({
   const { authFetch } = useAuth();
   const [objectUrl, setObjectUrl] = useState('');
   const [failed, setFailed] = useState(false);
+
   const onErrorRef = useRef(onError);
+  const onLoadRef = useRef(onLoad);
+  const reportedErrorRef = useRef(false);
 
   onErrorRef.current = onError;
+  onLoadRef.current = onLoad;
 
   useEffect(() => {
     let cancelled = false;
     let localObjectUrl = '';
+    reportedErrorRef.current = false;
 
     async function loadImage() {
       if (!src) {
-        setFailed(true);
-        onErrorRef.current?.();
+        if (!cancelled) {
+          setObjectUrl('');
+          setFailed(true);
+          if (!reportedErrorRef.current) {
+            reportedErrorRef.current = true;
+            onErrorRef.current?.();
+          }
+        }
         return;
       }
 
       try {
-        setFailed(false);
-        setObjectUrl('');
+        if (!cancelled) {
+          setFailed(false);
+          setObjectUrl('');
+        }
 
-        let requestPath = String(src);
+        let requestPath = String(src).trim();
 
         if (
           requestPath.startsWith('http://') ||
@@ -66,7 +78,10 @@ export default function AuthenticatedImage({
 
         if (!cancelled) {
           setFailed(true);
-          onErrorRef.current?.();
+          if (!reportedErrorRef.current) {
+            reportedErrorRef.current = true;
+            onErrorRef.current?.();
+          }
         }
       }
     }
@@ -91,8 +106,13 @@ export default function AuthenticatedImage({
       {...imgProps}
       src={objectUrl}
       alt={alt}
-      onLoad={onLoad}
-      onError={() => onErrorRef.current?.()}
+      onLoad={(event) => onLoadRef.current?.(event)}
+      onError={() => {
+        if (!reportedErrorRef.current) {
+          reportedErrorRef.current = true;
+          onErrorRef.current?.();
+        }
+      }}
     />
   );
 }

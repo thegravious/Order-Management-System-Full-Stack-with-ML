@@ -430,7 +430,7 @@ function TransitionOverlay({ transition }) {
 }
 
 export default function OcrLab() {
-  const { isAdmin, initializing } = useAuth();
+  const { isAdmin, initializing, authFetch } = useAuth();
 
   const [ocrProvider, setOcrProvider] = useState(getInitialOcrProvider);
   const [slipFile, setSlipFile] = useState(null);
@@ -532,13 +532,12 @@ export default function OcrLab() {
       formData.append("image", slipFile);
       formData.append("ocrProvider", ocrProvider);
 
-      const response = await fetch("/api/ocr/extract", {
+      const response = await authFetch("/api/ocr/extract", {
         method: "POST",
         body: formData,
         headers: {
           "x-ocr-provider": ocrProvider,
         },
-        credentials: "include",
       });
 
       const data = await response.json();

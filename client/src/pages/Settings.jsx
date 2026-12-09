@@ -1,8 +1,7 @@
-
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
+import { useAuth } from '../context/AuthContext';
 
-const API_BASE = import.meta.env.VITE_API_URL || '';
 const LOCAL_STORAGE_KEY = 'oms_settings_v1';
 
 const DEFAULT_SETTINGS = {
@@ -60,6 +59,8 @@ function loadLocalSettings() {
 }
 
 export default function Settings() {
+  const { authFetch } = useAuth();
+
   const [form, setForm] = useState(() => loadLocalSettings());
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -72,43 +73,46 @@ export default function Settings() {
   const [newUserRole, setNewUserRole] = useState('staff');
   const [creatingUser, setCreatingUser] = useState(false);
 
-  const fetchSettings = useCallback(async (signal) => {
-    setLoading(true);
+  const fetchSettings = useCallback(
+    async (signal) => {
+      setLoading(true);
 
-    try {
-      const res = await fetch(`${API_BASE}/api/settings`, { signal });
-      const data = await res.json().catch(() => ({}));
+      try {
+        const res = await authFetch('/api/settings', { signal });
+        const data = await res.json().catch(() => ({}));
 
-      if (!res.ok) {
-        throw new Error(
-          data.message || `Failed to load settings (${res.status})`
-        );
+        if (!res.ok) {
+          throw new Error(
+            data.message || `Failed to load settings (${res.status})`
+          );
+        }
+
+        const payload = data.settings || data || {};
+        const merged = pickSettingFields(payload);
+
+        setForm(merged);
+        setUsingLocalFallback(false);
+
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(merged));
+      } catch (err) {
+        if (err.name !== 'AbortError') {
+          setUsingLocalFallback(true);
+          setForm(loadLocalSettings());
+
+          toast.error(err.message || 'Could not reach /api/settings');
+        }
+      } finally {
+        if (!signal?.aborted) {
+          setLoading(false);
+        }
       }
-
-      const payload = data.settings || data || {};
-      const merged = pickSettingFields(payload);
-
-      setForm(merged);
-      setUsingLocalFallback(false);
-
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(merged));
-    } catch (err) {
-      if (err.name !== 'AbortError') {
-        setUsingLocalFallback(true);
-        setForm(loadLocalSettings());
-
-        toast.error(err.message || 'Could not reach /api/settings');
-      }
-    } finally {
-      if (!signal?.aborted) {
-        setLoading(false);
-      }
-    }
-  }, []);
+    },
+    [authFetch]
+  );
 
   const loadUsers = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/auth/users`);
+      const res = await authFetch('/api/auth/users');
 
       if (!res.ok) return;
 
@@ -120,7 +124,7 @@ export default function Settings() {
     } catch {
       // Ignore transient network error
     }
-  }, []);
+  }, [authFetch]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -156,7 +160,7 @@ export default function Settings() {
     };
 
     try {
-      const res = await fetch(`${API_BASE}/api/settings`, {
+      const res = await authFetch('/api/settings', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -225,7 +229,7 @@ export default function Settings() {
     setCreatingUser(true);
 
     try {
-      const res = await fetch(`${API_BASE}/api/auth/users`, {
+      const res = await authFetch('/api/auth/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -259,11 +263,14 @@ export default function Settings() {
 
   async function handleToggleUserActive(targetUser) {
     try {
-      const res = await fetch(`${API_BASE}/api/auth/users/${targetUser.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ isActive: !targetUser.isActive }),
-      });
+      const res = await authFetch(
+        `/api/auth/users/${encodeURIComponent(targetUser.id)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ isActive: !targetUser.isActive }),
+        }
+      );
 
       const data = await res.json();
 

@@ -1,4 +1,3 @@
-
 import {
   useCallback,
   useEffect,
@@ -7,8 +6,7 @@ import {
 } from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
 import { toast } from 'react-toastify';
-
-const API_BASE = import.meta.env.VITE_API_URL || '';
+import { useAuth } from '../context/AuthContext';
 
 const STATUS_COLORS = {
   Pending: '#f59e0b',
@@ -601,6 +599,7 @@ function EmptyState({ children }) {
 export default function Dashboard() {
   const navigate = useNavigate();
   const { theme, toggleTheme } = useOutletContext();
+  const { authFetch } = useAuth();
 
   const [orders, setOrders] = useState([]);
   const [vendors, setVendors] = useState([]);
@@ -616,9 +615,9 @@ export default function Dashboard() {
 
     try {
       const [ordersResponse, vendorsResponse, activityResponse] = await Promise.all([
-        fetch(`${API_BASE}/api/orders?page=1&limit=200`, { signal }),
-        fetch(`${API_BASE}/api/vendors?limit=500`, { signal }).catch(() => null),
-        fetch(`${API_BASE}/api/activity?limit=8`, { signal }).catch(() => null),
+        authFetch('/api/orders?page=1&limit=200', { signal }),
+        authFetch('/api/vendors?limit=500', { signal }).catch(() => null),
+        authFetch('/api/activity?limit=8', { signal }).catch(() => null),
       ]);
 
       const ordersData = await parseJsonSafe(ordersResponse);
@@ -670,7 +669,7 @@ export default function Dashboard() {
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, []);
+  }, [authFetch]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -989,7 +988,7 @@ export default function Dashboard() {
               </p>
             </div>
             <span className="rounded-lg bg-blue-50 px-3 py-1.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-950/50 dark:text-blue-300">
-              {loading ? 'Updating data' : 'Live from available records'}
+              {loading ? 'Updating data' : `Live from ${formatNumber(totalOrdersCount || allMetrics.orderCount)} orders`}
             </span>
           </div>
 
@@ -1133,7 +1132,7 @@ export default function Dashboard() {
                   <td className="py-3 pr-4 text-xs font-bold text-slate-900 dark:text-white">Total</td>
                   <td className="px-4 py-3 text-right text-xs font-bold tabular-nums text-slate-900 dark:text-white">{formatNumber(selectedMetrics.orderCount)}</td>
                   <td className="px-4 py-3 text-right text-xs font-bold tabular-nums text-slate-900 dark:text-white">{formatNumber(allMetrics.orderCount)}</td>
-                  <td className="py-3 pl-4 text-right text-xs font-bold tabular-nums text-slate-900 dark:text-white">{formatNumber(allMetrics.pending)}</td>
+                  <td className="py-3 pl-4 text-right text-xs font-bold tabular-nums text-slate-900 dark:text-slate-white">{formatNumber(allMetrics.pending)}</td>
                 </tr>
               </tbody>
             </table>

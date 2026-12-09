@@ -1,4 +1,3 @@
-
 import express from 'express';
 import cors from 'cors';
 
@@ -16,7 +15,48 @@ import dispatchRoutes from './routes/dispatchRoutes.js';
 
 const app = express();
 
-app.use(cors());
+app.set('trust proxy', 1);
+
+const allowedOrigins = new Set([
+  'http://localhost',
+  'https://localhost',
+  'http://localhost:5173',
+  'http://localhost:4173',
+  'capacitor://localhost',
+  'ionic://localhost',
+  ...(process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+]);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin) return callback(null, true);
+      if (
+        allowedOrigins.has(origin) ||
+        /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/.test(
+          origin
+        )
+      ) {
+        return callback(null, true);
+      }
+      return callback(new Error(`Origin not allowed by CORS: ${origin}`));
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'x-user-role',
+      'X-User-Role',
+      'x-ocr-provider',
+      'X-OCR-Provider',
+    ],
+  })
+);
+
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 

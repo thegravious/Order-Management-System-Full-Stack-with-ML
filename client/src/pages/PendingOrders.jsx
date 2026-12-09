@@ -1,4 +1,3 @@
-
 import React, {
   useCallback,
   useEffect,
@@ -8,10 +7,8 @@ import React, {
 import { toast } from 'react-toastify';
 import { useAuth } from '../context/AuthContext';
 
-const API_BASE = import.meta.env.VITE_API_URL || '';
-
 export default function PendingOrder() {
-  const { token } = useAuth();
+  const { authFetch } = useAuth();
 
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -20,18 +17,11 @@ export default function PendingOrder() {
   const [categoryFilter, setCategoryFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('Pending');
 
-  const getHeaders = useCallback(() => ({
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  }), [token]);
-
   const fetchOrders = useCallback(async () => {
     try {
       setLoading(true);
 
-      const response = await fetch(`${API_BASE}/api/orders`, {
-        headers: getHeaders(),
-      });
+      const response = await authFetch('/api/orders');
 
       if (!response.ok) {
         throw new Error('Unable to fetch orders');
@@ -41,7 +31,7 @@ export default function PendingOrder() {
 
       const data = Array.isArray(result)
         ? result
-        : result.orders || result.data || [];
+        : result.orders || result.items || result.data || [];
 
       setOrders(data);
     } catch (error) {
@@ -50,7 +40,7 @@ export default function PendingOrder() {
     } finally {
       setLoading(false);
     }
-  }, [getHeaders]);
+  }, [authFetch]);
 
   useEffect(() => {
     fetchOrders();

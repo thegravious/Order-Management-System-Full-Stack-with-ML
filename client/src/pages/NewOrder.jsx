@@ -530,42 +530,39 @@ function calculateRowPricing(
   };
 }
 
-function buildSlipImageUrl(image) {
+function buildSlipImageUrl(image, apiBase = '') {
   if (!image) return '';
 
-  if (typeof image === 'string') {
-    if (
-      image.startsWith('http') ||
-      image.startsWith('/api/uploads/')
-    ) {
-      return image;
-    }
+  const base = String(apiBase || '').trim().replace(/\/+$/, '');
 
-    return `/api/uploads/${encodeURIComponent(image.replace(/^\/+/, ''))}`;
+  if (typeof image === 'string') {
+    if (/^https?:\/\//i.test(image)) return image;
+    if (image.startsWith('/api/uploads/')) return `${base}${image}`;
+    return `${base}/api/uploads/${encodeURIComponent(image.replace(/^\/+/, ''))}`;
   }
 
-  if (image.url) return image.url;
+  if (image.url) {
+    if (/^https?:\/\//i.test(image.url)) return image.url;
+    return `${base}${image.url.startsWith('/') ? '' : '/'}${image.url}`;
+  }
 
-  if (
-    image.path &&
-    String(image.path).startsWith('/api/uploads/')
-  ) {
-    return image.path;
+  if (image.path && String(image.path).startsWith('/api/uploads/')) {
+    return `${base}${image.path}`;
   }
 
   const filename = image.filename || image.name || '';
 
   return filename
-    ? `/api/uploads/${encodeURIComponent(filename)}`
+    ? `${base}/api/uploads/${encodeURIComponent(filename)}`
     : '';
 }
 
-function normalizeUploadedImage(image) {
+function normalizeUploadedImage(image, apiBase = '') {
   if (typeof image === 'string') {
     return {
       filename: image,
       originalName: image,
-      url: buildSlipImageUrl(image),
+      url: buildSlipImageUrl(image, apiBase),
     };
   }
 
@@ -575,7 +572,7 @@ function normalizeUploadedImage(image) {
     ...image,
     filename,
     originalName: image?.originalName || filename,
-    url: buildSlipImageUrl(image),
+    url: buildSlipImageUrl(image, apiBase),
   };
 }
 
@@ -878,9 +875,7 @@ async function applyMlCorrections(
   }));
 
   try {
-    const request = typeof authFetch === 'function' ? authFetch : fetch;
-
-    const response = await request('/api/ml/correct', {
+    const response = await authFetch('/api/ml/correct', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1041,8 +1036,6 @@ function StatCard({ label, value, detail, icon, accent = 'indigo' }) {
           {icon}
         </span>
       </div>
-
-
     </div>
   );
 }
@@ -1052,7 +1045,7 @@ export default function NewOrder() {
   const cameraInputRef = useRef(null);
   const uploadedImagesRef = useRef([]);
 
-  const { isAdmin, authFetch } = useAuth();
+  const { isAdmin, authFetch, apiBase = '' } = useAuth();
 
   const [vendors, setVendors] = useState([]);
   const [rates, setRates] = useState([]);
@@ -1097,37 +1090,40 @@ export default function NewOrder() {
     return () => window.removeEventListener('storage', syncProvider);
   }, []);
 
-  const deleteTemporaryImages = useCallback(async (images) => {
-    const list = Array.isArray(images) ? images : [];
+  const deleteTemporaryImages = useCallback(
+    async (images) => {
+      const list = Array.isArray(images) ? images : [];
 
-    await Promise.all(
-      list.map(async (image) => {
-        const id =
-          typeof image === 'string'
-            ? image
-            : image?.filename || image?.gridFsId;
+      await Promise.all(
+        list.map(async (image) => {
+          const id =
+            typeof image === 'string'
+              ? image
+              : image?.filename || image?.gridFsId;
 
-        if (!id) return;
+          if (!id) return;
 
-        try {
-          const response = await fetch(
-            `/api/uploads/${encodeURIComponent(id)}`,
-            { method: 'DELETE' }
-          );
+          try {
+            const response = await authFetch(
+              `/api/uploads/${encodeURIComponent(id)}`,
+              { method: 'DELETE' }
+            );
 
-          if (
-            !response.ok &&
-            response.status !== 404 &&
-            response.status !== 409
-          ) {
-            console.warn('Temporary image cleanup failed:', id);
+            if (
+              !response.ok &&
+              response.status !== 404 &&
+              response.status !== 409
+            ) {
+              console.warn('Temporary image cleanup failed:', id);
+            }
+          } catch (cleanupError) {
+            console.warn('Temporary image cleanup failed:', cleanupError);
           }
-        } catch (cleanupError) {
-          console.warn('Temporary image cleanup failed:', cleanupError);
-        }
-      })
-    );
-  }, []);
+        })
+      );
+    },
+    [authFetch]
+  );
 
   useEffect(() => {
     let active = true;
@@ -1135,8 +1131,8 @@ export default function NewOrder() {
     async function loadData() {
       try {
         const [vendorResponse, rateResponse] = await Promise.all([
-          fetch('/api/vendors?limit=500'),
-          fetch('/api/rates?limit=500'),
+          authFetch('/api/vendors?limit=500'),
+          authFetch('/api/rates?limit=500'),
         ]);
 
         if (vendorResponse.ok) {
@@ -1174,7 +1170,7 @@ export default function NewOrder() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [authFetch]);
 
   const selectedVendor = useMemo(
     () =>
@@ -1373,16 +1369,14 @@ export default function NewOrder() {
         ...(preferredProvider ? { 'x-ocr-provider': preferredProvider } : {}),
       };
 
-      const request = typeof authFetch === 'function' ? authFetch : fetch;
-
-      let response = await request('/api/ocr/process', {
+      let response = await authFetch('/api/ocr/process', {
         method: 'POST',
         headers,
         body: payload,
       });
 
       if (response.status === 404) {
-        response = await request('/api/ocr', {
+        response = await authFetch('/api/ocr', {
           method: 'POST',
           headers,
           body: payload,
@@ -1446,7 +1440,7 @@ export default function NewOrder() {
         formData.append('files', file);
       });
 
-      const uploadResponse = await fetch('/api/uploads', {
+      const uploadResponse = await authFetch('/api/uploads', {
         method: 'POST',
         body: formData,
       });
@@ -1469,7 +1463,9 @@ export default function NewOrder() {
             ? uploadData.uploaded
             : [];
 
-      const normalizedImages = rawImages.map(normalizeUploadedImage);
+      const normalizedImages = rawImages.map((image) =>
+        normalizeUploadedImage(image, apiBase)
+      );
 
       const filenames =
         Array.isArray(uploadData.filenames) && uploadData.filenames.length
@@ -1482,7 +1478,7 @@ export default function NewOrder() {
 
       newUploadImages = normalizedImages.length
         ? normalizedImages
-        : filenames.map(normalizeUploadedImage);
+        : filenames.map((name) => normalizeUploadedImage(name, apiBase));
 
       uploadedImagesRef.current = newUploadImages;
       setUploadedImages(newUploadImages);
@@ -1862,12 +1858,12 @@ export default function NewOrder() {
             String(image.fingerprint || '').trim() ||
             `${String(image.filename || 'slip').trim()}-${index}-${Date.now()}`,
           uploadedAt: image.uploadedAt || new Date(),
-          url: buildSlipImageUrl(image),
+          url: buildSlipImageUrl(image, apiBase),
         })),
         ocrRawText: rawText,
       };
 
-      const response = await fetch('/api/orders', {
+      const response = await authFetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -1934,9 +1930,7 @@ export default function NewOrder() {
         );
 
       if (correctedPairs.length) {
-        const request = typeof authFetch === 'function' ? authFetch : fetch;
-
-        request('/api/ml/feedback', {
+        authFetch('/api/ml/feedback', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

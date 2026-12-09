@@ -9,8 +9,6 @@ import { toast } from 'react-toastify';
 import { useAuth } from '../context/AuthContext';
 import AuthenticatedImage from '../components/AuthenticatedImage';
 
-const API_BASE = import.meta.env.VITE_API_URL || '';
-
 const ORDER_STATUSES = [
   'Received',
   'Under Review',
@@ -158,8 +156,10 @@ function getStaffFulfillmentLabel(order, overrideProducts = null) {
   return anyDispatched ? 'Partial Delivered' : 'Pending';
 }
 
-function getSlipImageUrl(img) {
+function getSlipImageUrl(img, apiBase = '') {
   if (!img) return '';
+
+  const base = String(apiBase || '').trim().replace(/\/+$/, '');
 
   if (typeof img === 'string') {
     if (
@@ -170,7 +170,7 @@ function getSlipImageUrl(img) {
       return img;
     }
 
-    return `${API_BASE}${img.startsWith('/') ? '' : '/'}${img}`;
+    return `${base}${img.startsWith('/') ? '' : '/'}${img}`;
   }
 
   const raw =
@@ -192,7 +192,7 @@ function getSlipImageUrl(img) {
   }
 
   if (String(raw).startsWith('/api/')) {
-    return `${API_BASE}${raw}`;
+    return `${base}${raw}`;
   }
 
   const normalized = String(raw).replace(/\\/g, '/').replace(/^\/+/, '');
@@ -209,7 +209,7 @@ function getSlipImageUrl(img) {
     .map((segment) => encodeURIComponent(segment))
     .join('/');
 
-  return `${API_BASE}/api/uploads/${encodedPath}`;
+  return `${base}/api/uploads/${encodedPath}`;
 }
 
 function normalizeDraftProducts(products = []) {
@@ -369,7 +369,7 @@ function StatCard({ label, value, description, icon, accent }) {
 
 export default function AllOrders({ view = 'all' }) {
   const navigate = useNavigate();
-  const { isAdmin } = useAuth();
+  const { isAdmin, authFetch, apiBase = '' } = useAuth();
 
   // Normalize the view name so different naming styles work.
   const normalizedView = String(view)
@@ -429,7 +429,7 @@ export default function AllOrders({ view = 'all' }) {
 
     async function loadVendors() {
       try {
-        const response = await fetch(`${API_BASE}/api/vendors?limit=500`);
+        const response = await authFetch('/api/vendors?limit=500');
 
         if (!response.ok) return;
 
@@ -454,7 +454,7 @@ export default function AllOrders({ view = 'all' }) {
     return () => {
       ignore = true;
     };
-  }, []);
+  }, [authFetch]);
 
   const fetchOrders = useCallback(
     async (signal) => {
@@ -473,8 +473,8 @@ export default function AllOrders({ view = 'all' }) {
         if (fromDate) params.set('from', fromDate);
         if (toDate) params.set('to', toDate);
 
-        const response = await fetch(
-          `${API_BASE}/api/orders?${params.toString()}`,
+        const response = await authFetch(
+          `/api/orders?${params.toString()}`,
           { signal }
         );
 
@@ -500,6 +500,7 @@ export default function AllOrders({ view = 'all' }) {
       }
     },
     [
+      authFetch,
       page,
       limit,
       search,
@@ -519,26 +520,29 @@ export default function AllOrders({ view = 'all' }) {
     return () => controller.abort();
   }, [fetchOrders]);
 
-  function openOrderInDrawer(orderData) {
-    setSelectedOrder(orderData);
-    setDraftNotes(orderData.notes || '');
-    setDraftProducts(normalizeDraftProducts(orderData.products || []));
-    setImageLoadError(false);
+  const openOrderInDrawer = useCallback(
+    (orderData) => {
+      setSelectedOrder(orderData);
+      setDraftNotes(orderData.notes || '');
+      setDraftProducts(normalizeDraftProducts(orderData.products || []));
+      setImageLoadError(false);
 
-    const firstImage = Array.isArray(orderData.images)
-      ? orderData.images[0]
-      : null;
+      const firstImage = Array.isArray(orderData.images)
+        ? orderData.images[0]
+        : null;
 
-    setActiveImageUrl(getSlipImageUrl(firstImage));
-  }
+      setActiveImageUrl(getSlipImageUrl(firstImage, apiBase));
+    },
+    [apiBase]
+  );
 
   async function handleViewOrder(order) {
     openOrderInDrawer(order);
     setDetailLoading(true);
 
     try {
-      const response = await fetch(
-        `${API_BASE}/api/orders/${encodeURIComponent(
+      const response = await authFetch(
+        `/api/orders/${encodeURIComponent(
           order._id || order.orderId
         )}`
       );
@@ -617,8 +621,8 @@ export default function AllOrders({ view = 'all' }) {
         };
       });
 
-      const response = await fetch(
-        `${API_BASE}/api/orders/${encodeURIComponent(id)}`,
+      const response = await authFetch(
+        `/api/orders/${encodeURIComponent(id)}`,
         {
           method: 'PUT',
           headers: {
@@ -677,8 +681,8 @@ export default function AllOrders({ view = 'all' }) {
     setBusyId(id);
 
     try {
-      const response = await fetch(
-        `${API_BASE}/api/orders/${encodeURIComponent(id)}/status`,
+      const response = await authFetch(
+        `/api/orders/${encodeURIComponent(id)}/status`,
         {
           method: 'PATCH',
           headers: {
@@ -738,8 +742,8 @@ export default function AllOrders({ view = 'all' }) {
 
     try {
       // Soft delete: the order is moved to the Recycle Bin, not erased.
-      const response = await fetch(
-        `${API_BASE}/api/orders/${encodeURIComponent(id)}`,
+      const response = await authFetch(
+        `/api/orders/${encodeURIComponent(id)}`,
         { method: 'DELETE' }
       );
 
@@ -927,7 +931,7 @@ export default function AllOrders({ view = 'all' }) {
   }
 
   function renderOrderActions(order, compact = false) {
-    const buttonClass =
+    const actionBtnClass =
       'inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-50';
 
     return (
@@ -940,7 +944,7 @@ export default function AllOrders({ view = 'all' }) {
         <button
           type="button"
           onClick={() => handleViewOrder(order)}
-          className={`${buttonClass} bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-950`}
+          className={`${actionBtnClass} bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-950`}
         >
           <Icon name="eye" className="h-3.5 w-3.5" />
           View
@@ -956,7 +960,7 @@ export default function AllOrders({ view = 'all' }) {
           <button
             type="button"
             onClick={() => setDeleteOrderConfirm(order)}
-            className={`${buttonClass} border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950`}
+            className={`${actionBtnClass} border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950`}
             aria-label={`Move order ${order.orderId || ''} to Recycle Bin`}
           >
             <Icon name="trash" className="h-3.5 w-3.5" />
@@ -1809,7 +1813,7 @@ export default function AllOrders({ view = 'all' }) {
                           {selectedOrder.images.length > 1 && (
                             <div className="flex flex-wrap gap-2">
                               {selectedOrder.images.map((image, index) => {
-                                const url = getSlipImageUrl(image);
+                                const url = getSlipImageUrl(image, apiBase);
                                 const active = activeImageUrl === url;
 
                                 return (
