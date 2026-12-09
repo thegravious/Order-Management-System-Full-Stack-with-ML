@@ -25,6 +25,18 @@ def normalize_size(value: Any) -> str:
     return re.sub(r"[^a-z0-9.]+", "", str(value or "").lower())
 
 
+def parse_positive_quantity(value: Any) -> Any:
+    if value is None or value == "":
+        return None
+    try:
+        num = float(value)
+        if num > 0:
+            return int(num) if num.is_integer() else num
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
 def parse_lines_to_rows(lines: List[str]) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     for raw_line in lines:
@@ -74,6 +86,9 @@ def extract_candidates(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
                         "description": corr.get("description") or corr.get("productDescription") or "",
                         "size": corr.get("size") or corr.get("dimensions") or "",
                         "density": corr.get("density") or "",
+                        "quantity": parse_positive_quantity(
+                            corr.get("quantity") or corr.get("orderedQty") or corr.get("qty")
+                        ),
                         "unit": corr.get("unit") or "",
                         "category": corr.get("category") or "",
                         "source": "correction",
@@ -99,6 +114,9 @@ def extract_candidates(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
                         or "",
                         "size": prod.get("size") or prod.get("dimensions") or "",
                         "density": prod.get("density") or "",
+                        "quantity": parse_positive_quantity(
+                            prod.get("quantity") or prod.get("orderedQty") or prod.get("qty")
+                        ),
                         "unit": prod.get("unit") or "",
                         "category": prod.get("category") or "",
                         "source": "order",
@@ -113,6 +131,9 @@ def extract_candidates(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
         ).strip()
         size = str(cand.get("size") or cand.get("dimensions") or "").strip()
         density = normalize_density(cand.get("density"))
+        qty = parse_positive_quantity(
+            cand.get("quantity") or cand.get("orderedQty") or cand.get("qty")
+        )
         key = (
             normalize_text(desc),
             normalize_size(size),
@@ -127,6 +148,7 @@ def extract_candidates(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "description": desc,
                 "size": size,
                 "density": density,
+                "quantity": qty,
             }
         )
 
@@ -211,7 +233,6 @@ async def correct_rows(payload: Dict[str, Any]) -> Dict[str, Any]:
             best_score = float(scores[best_idx])
             best_cand = candidates[best_idx]
 
-            # Boost slightly when normalized density or size matches directly
             row_density = normalize_density(row_dict.get("density"))
             cand_density = normalize_density(best_cand.get("density"))
             row_size = normalize_size(row_dict.get("size") or row_dict.get("dimensions"))
@@ -226,17 +247,27 @@ async def correct_rows(payload: Dict[str, Any]) -> Dict[str, Any]:
             matched = adjusted_score >= threshold
             chosen = best_cand if matched else None
 
+            row_qty = parse_positive_quantity(
+                row_dict.get("quantity") or row_dict.get("orderedQty") or row_dict.get("qty")
+            )
+            chosen_qty = parse_positive_quantity(chosen.get("quantity")) if chosen else None
+            resolved_qty = chosen_qty if chosen_qty is not None else row_qty
+
+            corrected_obj: Dict[str, Any] = {
+                "description": chosen.get("description") if chosen else row_dict.get("description", ""),
+                "size": chosen.get("size") if chosen else row_dict.get("size", ""),
+                "density": chosen.get("density") if chosen else row_dict.get("density", ""),
+                "unit": chosen.get("unit") if chosen and chosen.get("unit") else row_dict.get("unit", ""),
+            }
+            if resolved_qty is not None:
+                corrected_obj["quantity"] = resolved_qty
+
             updated_row = {
                 **row_dict,
                 "matched": matched,
                 "matchScore": round(adjusted_score * 100, 2),
                 "matchedCandidate": chosen,
-                "corrected": {
-                    "description": chosen.get("description") if chosen else row_dict.get("description", ""),
-                    "size": chosen.get("size") if chosen else row_dict.get("size", ""),
-                    "density": chosen.get("density") if chosen else row_dict.get("density", ""),
-                    "unit": chosen.get("unit") if chosen and chosen.get("unit") else row_dict.get("unit", ""),
-                },
+                "corrected": corrected_obj,
             }
             updated_rows.append(updated_row)
             predictions.append(
