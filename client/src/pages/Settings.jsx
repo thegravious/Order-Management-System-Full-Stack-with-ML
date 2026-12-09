@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
 
@@ -8,6 +9,7 @@ const DEFAULT_SETTINGS = {
   companyName: '',
   orderIdPrefix: 'ORD',
   defaultOrderStatus: 'Received',
+  ocrProvider: 'custom',
   autoMarkDispatchedOnPartial: true,
   autoMarkCompletedOnFullDelivery: true,
   overDeliveryRequiresAdminReview: true,
@@ -35,18 +37,22 @@ const INPUT_CLASS =
 
 function pickSettingFields(raw = {}) {
   const cleanObj = {};
+
   for (const key of Object.keys(DEFAULT_SETTINGS)) {
     if (raw[key] !== undefined) {
       cleanObj[key] = raw[key];
     }
   }
+
   return { ...DEFAULT_SETTINGS, ...cleanObj };
 }
 
 function loadLocalSettings() {
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+
     if (!raw) return { ...DEFAULT_SETTINGS };
+
     return pickSettingFields(JSON.parse(raw));
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -68,12 +74,15 @@ export default function Settings() {
 
   const fetchSettings = useCallback(async (signal) => {
     setLoading(true);
+
     try {
       const res = await fetch(`${API_BASE}/api/settings`, { signal });
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        throw new Error(data.message || `Failed to load settings (${res.status})`);
+        throw new Error(
+          data.message || `Failed to load settings (${res.status})`
+        );
       }
 
       const payload = data.settings || data || {};
@@ -81,11 +90,13 @@ export default function Settings() {
 
       setForm(merged);
       setUsingLocalFallback(false);
+
       localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(merged));
     } catch (err) {
       if (err.name !== 'AbortError') {
         setUsingLocalFallback(true);
         setForm(loadLocalSettings());
+
         toast.error(err.message || 'Could not reach /api/settings');
       }
     } finally {
@@ -98,6 +109,7 @@ export default function Settings() {
   const loadUsers = useCallback(async () => {
     try {
       const res = await fetch(`${API_BASE}/api/auth/users`);
+
       if (!res.ok) return;
 
       const data = await res.json();
@@ -134,6 +146,7 @@ export default function Settings() {
         String(form.orderIdPrefix || 'ORD')
           .trim()
           .toUpperCase() || 'ORD',
+      ocrProvider: form.ocrProvider === 'gemini' ? 'gemini' : 'custom',
       ordersPerPage: Math.min(
         Math.max(Number(form.ordersPerPage) || 25, 10),
         200
@@ -143,12 +156,6 @@ export default function Settings() {
     };
 
     try {
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(normalized));
-      localStorage.setItem(
-        'oms_admin_mode',
-        String(Boolean(normalized.defaultAdminMode))
-      );
-
       const res = await fetch(`${API_BASE}/api/settings`, {
         method: 'PUT',
         headers: {
@@ -161,7 +168,9 @@ export default function Settings() {
       const saved = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        throw new Error(saved.message || `Failed to save settings (${res.status})`);
+        throw new Error(
+          saved.message || `Failed to save settings (${res.status})`
+        );
       }
 
       const finalSettings = pickSettingFields(
@@ -170,13 +179,28 @@ export default function Settings() {
 
       setForm(finalSettings);
       setUsingLocalFallback(false);
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(finalSettings));
 
-      toast.success('Settings saved');
+      localStorage.setItem(
+        LOCAL_STORAGE_KEY,
+        JSON.stringify(finalSettings)
+      );
+
+      localStorage.setItem(
+        'oms_admin_mode',
+        String(Boolean(finalSettings.defaultAdminMode))
+      );
+
+      toast.success(
+        `Settings saved. Global OCR provider: ${
+          finalSettings.ocrProvider === 'gemini' ? 'Gemini' : 'Custom'
+        }`
+      );
     } catch (err) {
       setUsingLocalFallback(true);
+
       toast.error(
-        err.message || 'Saved locally only — backend /api/settings failed'
+        err.message ||
+          'Could not save settings to the backend. Global OCR provider was not changed.'
       );
     } finally {
       setSaving(false);
@@ -185,8 +209,15 @@ export default function Settings() {
 
   function handleResetDefaults() {
     setForm({ ...DEFAULT_SETTINGS });
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(DEFAULT_SETTINGS));
-    toast.info('Reset form to default values (click Save Settings to apply)');
+
+    localStorage.setItem(
+      LOCAL_STORAGE_KEY,
+      JSON.stringify(DEFAULT_SETTINGS)
+    );
+
+    toast.info(
+      'Reset form to default values. Click Save Settings to apply.'
+    );
   }
 
   async function handleCreateUser(e) {
@@ -241,7 +272,9 @@ export default function Settings() {
       }
 
       toast.success(
-        `${data.user.name} is now ${data.user.isActive ? 'active' : 'inactive'}`
+        `${data.user.name} is now ${
+          data.user.isActive ? 'active' : 'inactive'
+        }`
       );
 
       loadUsers();
@@ -258,20 +291,24 @@ export default function Settings() {
           <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">
             Settings
           </h1>
+
           <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
-            Configure order workflow, delivery tracking, admin review rules, and users
+            Configure order workflow, OCR engine, delivery tracking, admin
+            review rules, and users
           </p>
         </div>
 
         {usingLocalFallback && (
           <span className="px-2.5 py-1 text-xs font-medium bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-400 border border-amber-200 dark:border-amber-500/20 rounded-full">
-            Local Browser Storage
+            Backend Unavailable — Showing Local Cache
           </span>
         )}
       </div>
 
       {loading ? (
-        <div className={`${CARD_CLASS} p-8 text-center text-sm text-slate-500 dark:text-slate-400`}>
+        <div
+          className={`${CARD_CLASS} p-8 text-center text-sm text-slate-500 dark:text-slate-400`}
+        >
           Loading settings...
         </div>
       ) : (
@@ -287,10 +324,13 @@ export default function Settings() {
                 <label className="block mb-1 text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Business / Workspace Name
                 </label>
+
                 <input
                   type="text"
                   value={form.companyName}
-                  onChange={(e) => handleChange('companyName', e.target.value)}
+                  onChange={(e) =>
+                    handleChange('companyName', e.target.value)
+                  }
                   placeholder="e.g. Foam & Mattress OMS"
                   className={INPUT_CLASS}
                 />
@@ -300,6 +340,7 @@ export default function Settings() {
                 <label className="block mb-1 text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Order ID Prefix
                 </label>
+
                 <input
                   type="text"
                   maxLength={10}
@@ -315,6 +356,7 @@ export default function Settings() {
                 <label className="block mb-1 text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Default New Order Status
                 </label>
+
                 <select
                   value={form.defaultOrderStatus}
                   onChange={(e) =>
@@ -334,12 +376,15 @@ export default function Settings() {
                 <label className="block mb-1 text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Orders Per Page
                 </label>
+
                 <input
                   type="number"
                   min={10}
                   max={200}
                   value={form.ordersPerPage}
-                  onChange={(e) => handleChange('ordersPerPage', e.target.value)}
+                  onChange={(e) =>
+                    handleChange('ordersPerPage', e.target.value)
+                  }
                   className={INPUT_CLASS}
                 />
               </div>
@@ -348,6 +393,7 @@ export default function Settings() {
                 <label className="block mb-1 text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Default Delivery Notes Placeholder
                 </label>
+
                 <input
                   type="text"
                   value={form.notesPlaceholder}
@@ -358,6 +404,67 @@ export default function Settings() {
                 />
               </div>
             </div>
+          </section>
+
+          {/* Global OCR Settings */}
+          <section className={`${CARD_CLASS} space-y-4`}>
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white uppercase tracking-wider">
+                Global OCR Configuration
+              </h2>
+
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Select the OCR engine used to process order slips across all
+                users and devices.
+              </p>
+            </div>
+
+            <div>
+              <label className="block mb-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Default OCR Provider
+              </label>
+
+              <select
+                value={form.ocrProvider}
+                onChange={(e) =>
+                  handleChange('ocrProvider', e.target.value)
+                }
+                className={INPUT_CLASS}
+              >
+                <option value="gemini">Gemini AI</option>
+                <option value="custom">Custom OCR (PaddleOCR + OpenCV)</option>
+              </select>
+            </div>
+
+            <div className="p-3 text-xs leading-relaxed border rounded-lg border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03]">
+              {form.ocrProvider === 'gemini' ? (
+                <>
+                  <p className="font-semibold text-slate-800 dark:text-slate-200">
+                    Gemini AI selected
+                  </p>
+                  <p className="mt-1 text-slate-600 dark:text-slate-400">
+                    Order slip extraction will use the Gemini OCR pipeline
+                    configured on your server.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="font-semibold text-slate-800 dark:text-slate-200">
+                    Custom OCR selected
+                  </p>
+                  <p className="mt-1 text-slate-600 dark:text-slate-400">
+                    Order slip extraction will use your custom PaddleOCR and
+                    OpenCV pipeline.
+                  </p>
+                </>
+              )}
+            </div>
+
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              This setting is stored centrally in MongoDB. Staff members
+              cannot independently change the OCR provider from their
+              devices.
+            </p>
           </section>
 
           {/* Delivery Rules */}
@@ -408,6 +515,7 @@ export default function Settings() {
                     <div className="font-medium text-slate-900 dark:text-slate-100">
                       {item.title}
                     </div>
+
                     <div className="text-xs text-slate-500 dark:text-slate-400">
                       {item.description}
                     </div>
@@ -453,8 +561,10 @@ export default function Settings() {
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white uppercase tracking-wider">
             User Accounts (Admin & Staff)
           </h2>
+
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Staff users can only access New Order, All Orders, Pending Orders, and Vendors.
+            Staff users can only access New Order, All Orders, Pending Orders,
+            and Vendors.
           </p>
         </div>
 
@@ -526,6 +636,7 @@ export default function Settings() {
                       {u.role}
                     </span>
                   </div>
+
                   <div className="text-xs text-slate-500 dark:text-slate-400">
                     {u.email}
                   </div>

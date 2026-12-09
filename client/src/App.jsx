@@ -17,6 +17,7 @@ import Reports from './pages/Reports';
 import ActivityHistory from './pages/ActivityHistory';
 import Settings from './pages/Settings';
 import OcrLab from './pages/OcrLab';
+import RecycleBin from './pages/RecycleBin';
 
 function ProtectedRoute({ children, adminOnly = false }) {
   const { isAuthenticated, isAdmin, initializing } = useAuth();
@@ -106,7 +107,7 @@ export default function App() {
               path="/recycle-bin"
               element={
                 <ProtectedRoute adminOnly>
-                  <AllOrders view="recycle-bin" />
+                  <RecycleBin />
                 </ProtectedRoute>
               }
             />

@@ -1,4 +1,3 @@
-
 import React, {
   useCallback,
   useEffect,
@@ -290,6 +289,14 @@ function Icon({ name, className = 'h-5 w-5' }) {
         <path d="M12 9v4M12 17h.01" />
       </>
     ),
+    trash: (
+      <>
+        <path d="M3 6h18" />
+        <path d="M8 6V4h8v2" />
+        <path d="m19 6-1 14H6L5 6" />
+        <path d="M10 11v5M14 11v5" />
+      </>
+    ),
   };
 
   return (
@@ -364,7 +371,13 @@ export default function AllOrders({ view = 'all' }) {
   const navigate = useNavigate();
   const { isAdmin } = useAuth();
 
-  const isPendingView = view === 'pending';
+  // Normalize the view name so different naming styles work.
+  const normalizedView = String(view)
+    .replace(/([a-z])([A-Z])/g, '$1-$2')
+    .toLowerCase()
+    .replace(/[_\s]/g, '-');
+
+  const isPendingView = normalizedView === 'pending';
 
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
@@ -383,6 +396,8 @@ export default function AllOrders({ view = 'all' }) {
   const [vendors, setVendors] = useState([]);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState('');
+  const [deleteOrderConfirm, setDeleteOrderConfirm] = useState(null);
+  const [deletingOrderId, setDeletingOrderId] = useState('');
 
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -708,6 +723,57 @@ export default function AllOrders({ view = 'all' }) {
     }
   }
 
+  async function handleDeleteOrder() {
+    if (!isAdmin || !deleteOrderConfirm || deletingOrderId) return;
+
+    const id = deleteOrderConfirm._id || deleteOrderConfirm.orderId;
+    const labelId = deleteOrderConfirm.orderId || id;
+
+    if (!id) {
+      toast.error('Order ID not found.');
+      return;
+    }
+
+    setDeletingOrderId(id);
+
+    try {
+      // Soft delete: the order is moved to the Recycle Bin, not erased.
+      const response = await fetch(
+        `${API_BASE}/api/orders/${encodeURIComponent(id)}`,
+        { method: 'DELETE' }
+      );
+
+      let data = {};
+
+      try {
+        data = await response.json();
+      } catch {
+        // The endpoint may return an empty response body.
+      }
+
+      if (!response.ok) {
+        throw new Error(
+          data.message || 'Failed to move order to Recycle Bin'
+        );
+      }
+
+      if (
+        selectedOrder &&
+        (selectedOrder._id || selectedOrder.orderId) === id
+      ) {
+        setSelectedOrder(null);
+      }
+
+      setDeleteOrderConfirm(null);
+      toast.success(`Order ${labelId} moved to Recycle Bin.`);
+      await fetchOrders();
+    } catch (error) {
+      toast.error(error.message || 'Failed to move order to Recycle Bin');
+    } finally {
+      setDeletingOrderId('');
+    }
+  }
+
   function resetFilters() {
     setSearchInput('');
     setSearch('');
@@ -885,6 +951,18 @@ export default function AllOrders({ view = 'all' }) {
             Review Only
           </span>
         )}
+
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => setDeleteOrderConfirm(order)}
+            className={`${buttonClass} border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950`}
+            aria-label={`Move order ${order.orderId || ''} to Recycle Bin`}
+          >
+            <Icon name="trash" className="h-3.5 w-3.5" />
+            Delete
+          </button>
+        )}
       </div>
     );
   }
@@ -920,6 +998,7 @@ export default function AllOrders({ view = 'all' }) {
                     ? `${displayedOrders.length} pending on this page`
                     : `${total.toLocaleString('en-IN')} total records`}
                 </span>
+
                 <span className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5">
                   {isAdmin ? 'Administrator access' : 'Staff access'}
                 </span>
@@ -1040,6 +1119,7 @@ export default function AllOrders({ view = 'all' }) {
                 className={inputClass}
               >
                 <option value="">All Vendors</option>
+
                 {vendors.map((vendor, index) => {
                   const value =
                     vendor.vendorId ||
@@ -1076,6 +1156,7 @@ export default function AllOrders({ view = 'all' }) {
                 <option value="Received,Under Review,Confirmed,In Process">
                   Active / In Progress
                 </option>
+
                 {ORDER_STATUSES.map((item) => (
                   <option key={item} value={item}>
                     {item}
@@ -1095,6 +1176,7 @@ export default function AllOrders({ view = 'all' }) {
                 className={inputClass}
               >
                 <option value="">All Categories</option>
+
                 {CATEGORY_OPTIONS.map((item) => (
                   <option key={item} value={item}>
                     {item}
@@ -1137,6 +1219,7 @@ export default function AllOrders({ view = 'all' }) {
             <h2 className="text-base font-black text-slate-900 dark:text-white">
               {isPendingView ? 'Pending Order Records' : 'Order Records'}
             </h2>
+
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               Showing {displayedOrders.length} records on this page
             </p>
@@ -1161,12 +1244,17 @@ export default function AllOrders({ view = 'all' }) {
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400 dark:bg-slate-900">
                 <Icon name="package" className="h-6 w-6" />
               </div>
+
               <p className="mt-4 text-sm font-bold text-slate-800 dark:text-white">
-                {isPendingView ? 'No pending orders found' : 'No orders found'}
+                {isPendingView
+                  ? 'No pending orders found'
+                  : 'No orders found'}
               </p>
+
               <p className="mt-1 text-xs text-slate-400">
                 Try changing your search or filters.
               </p>
+
               {hasActiveFilters && (
                 <button
                   type="button"
@@ -1226,9 +1314,11 @@ export default function AllOrders({ view = 'all' }) {
                         <p className="font-mono text-sm font-black text-slate-900 dark:text-white">
                           {order.orderId}
                         </p>
+
                         <p className="mt-1 truncate text-xs font-semibold text-slate-700 dark:text-slate-300">
                           {order.vendorName || 'Unknown Vendor'}
                         </p>
+
                         <p className="mt-0.5 text-[10px] text-slate-400">
                           {order.vendorId} · {formatDate(order.orderDate)}
                         </p>
@@ -1356,9 +1446,13 @@ export default function AllOrders({ view = 'all' }) {
                       <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400 dark:bg-slate-900">
                         <Icon name="package" className="h-6 w-6" />
                       </div>
+
                       <p className="mt-3 text-sm font-bold text-slate-800 dark:text-white">
-                        {isPendingView ? 'No pending orders found' : 'No orders found'}
+                        {isPendingView
+                          ? 'No pending orders found'
+                          : 'No orders found'}
                       </p>
+
                       <p className="mt-1 text-xs text-slate-400">
                         Try adjusting your filters.
                       </p>
@@ -1410,6 +1504,7 @@ export default function AllOrders({ view = 'all' }) {
                             <span className="font-mono text-xs font-black text-slate-900 dark:text-white">
                               {order.orderId}
                             </span>
+
                             {flagged && (
                               <span className="rounded-md bg-rose-100 px-1.5 py-0.5 text-[9px] font-bold text-rose-700 dark:bg-rose-950 dark:text-rose-300">
                                 REVIEW
@@ -2122,6 +2217,71 @@ export default function AllOrders({ view = 'all' }) {
               </div>
             )}
           </form>
+        </div>
+      )}
+
+      {/* Move to Recycle Bin Confirmation */}
+      {deleteOrderConfirm && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
+          onClick={() => {
+            if (!deletingOrderId) setDeleteOrderConfirm(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-order-title"
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-950 sm:p-6"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-600 dark:bg-rose-950/50 dark:text-rose-300">
+                <Icon name="trash" className="h-5 w-5" />
+              </div>
+
+              <div className="min-w-0">
+                <h2
+                  id="delete-order-title"
+                  className="text-base font-black text-slate-900 dark:text-white"
+                >
+                  Move this order to Recycle Bin?
+                </h2>
+
+                <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  Order{' '}
+                  <span className="font-bold text-slate-800 dark:text-slate-200">
+                    {deleteOrderConfirm.orderId ||
+                      deleteOrderConfirm._id ||
+                      'this order'}
+                  </span>{' '}
+                  will be moved to the Recycle Bin. You can restore it from
+                  there at any time.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                disabled={Boolean(deletingOrderId)}
+                onClick={() => setDeleteOrderConfirm(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-bold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-900"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="button"
+                disabled={Boolean(deletingOrderId)}
+                onClick={handleDeleteOrder}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Icon name="trash" className="h-3.5 w-3.5" />
+                {deletingOrderId ? 'Moving...' : 'Move to Recycle Bin'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

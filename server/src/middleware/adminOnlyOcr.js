@@ -1,54 +1,74 @@
-const VALID_PROVIDERS = new Set(["gemini", "custom"]);
+
+import Setting from '../models/Setting.js';
+
+const VALID_PROVIDERS = new Set(['gemini', 'custom']);
 
 function normalizeProvider(raw) {
-  if (typeof raw !== "string") return null;
+  if (typeof raw !== 'string') return null;
+
   const cleaned = raw.trim().toLowerCase();
-  if (["ml", "paddleocr", "python", "custom_ml", "custom-ml"].includes(cleaned)) {
-    return "custom";
+
+  if (['ml', 'paddleocr', 'python', 'custom_ml', 'custom-ml'].includes(cleaned)) {
+    return 'custom';
   }
-  if (["ai", "gemini_ai", "gemini-ai"].includes(cleaned)) {
-    return "gemini";
+
+  if (['ai', 'gemini_ai', 'gemini-ai'].includes(cleaned)) {
+    return 'gemini';
   }
+
   return VALID_PROVIDERS.has(cleaned) ? cleaned : null;
 }
 
 function isUserAdmin(user) {
   if (!user) return false;
-  if (user.isAdmin === true || user.admin === true) return true;
-  if (typeof user.role === "string" && user.role.trim().toLowerCase() === "admin") {
+
+  if (user.isAdmin === true || user.admin === true) {
     return true;
   }
+
+  if (
+    typeof user.role === 'string' &&
+    user.role.trim().toLowerCase() === 'admin'
+  ) {
+    return true;
+  }
+
   return false;
 }
 
 /**
- * Attaches req.ocrConfig = { provider, requestedProvider, isAdmin, defaultProvider }.
- * Non-admin users are locked to defaultProvider (.env OCR_PROVIDER, default "custom").
- * Admin users may pass ocrProvider via req.body, req.query, or x-ocr-provider header.
+ * Attaches req.ocrConfig to every OCR request.
+ *
+ * The OCR provider is read from the global MongoDB settings document.
+ * All users and devices use the same provider.
+ *
+ * Client-side provider values and request headers are ignored.
+ *
+ * req.ocrConfig = {
+ *   provider,
+ *   requestedProvider,
+ *   isAdmin,
+ *   defaultProvider
+ * }
  */
-export function attachOcrProvider(req, _res, next) {
-  const defaultProvider =
-    normalizeProvider(process.env.OCR_PROVIDER) ||
-    normalizeProvider(process.env.DEFAULT_OCR_PROVIDER) ||
-    "custom";
+export async function attachOcrProvider(req, _res, next) {
+  try {
+    const settings = await Setting.findOne({ key: 'global' })
+      .select('ocrProvider')
+      .lean();
 
-  const requestedProvider =
-    normalizeProvider(req.body?.ocrProvider) ||
-    normalizeProvider(req.query?.ocrProvider) ||
-    normalizeProvider(req.headers["x-ocr-provider"]) ||
-    null;
+    const globalProvider =
+      normalizeProvider(settings?.ocrProvider) || 'custom';
 
-  const admin = isUserAdmin(req.user);
+    req.ocrConfig = {
+      provider: globalProvider,
+      requestedProvider: null,
+      isAdmin: isUserAdmin(req.user),
+      defaultProvider: globalProvider,
+    };
 
-  const provider =
-    admin && requestedProvider ? requestedProvider : defaultProvider;
-
-  req.ocrConfig = {
-    provider,
-    requestedProvider,
-    isAdmin: admin,
-    defaultProvider,
-  };
-
-  return next();
+    return next();
+  } catch (error) {
+    return next(error);
+  }
 }

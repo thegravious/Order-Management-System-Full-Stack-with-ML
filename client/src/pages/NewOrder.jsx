@@ -1041,6 +1041,8 @@ function StatCard({ label, value, detail, icon, accent = 'indigo' }) {
           {icon}
         </span>
       </div>
+
+
     </div>
   );
 }
@@ -1070,6 +1072,8 @@ export default function NewOrder() {
   const [uploading, setUploading] = useState(false);
   const [runningOcr, setRunningOcr] = useState(false);
   const [savingOrder, setSavingOrder] = useState(false);
+  const [showSaveReview, setShowSaveReview] = useState(false);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
 
   const [statusMessage, setStatusMessage] = useState('');
   const [error, setError] = useState('');
@@ -2114,7 +2118,23 @@ export default function NewOrder() {
           )}
         </section>
 
-        <form onSubmit={handleSaveOrder} className="space-y-6">
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            setError('');
+            if (!rows.length) {
+              setError('Add or extract at least one product before saving.');
+              return;
+            }
+            const validationIssues = validateRows();
+            if (validationIssues.length) {
+              setError(validationIssues.slice(0, 5).join(' '));
+              return;
+            }
+            setShowSaveReview(true);
+          }}
+          className="space-y-6"
+        >
           {/* ORDER INFORMATION */}
           <section className={`${panelClass} overflow-hidden`}>
             <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800 sm:px-6">
@@ -2279,11 +2299,25 @@ export default function NewOrder() {
                       MAX {MAX_IMAGES} FILES
                     </span>
                   </div>
+
+                  {/* MOBILE EXTRACT BUTTON */}
+                  <button
+                    type="button"
+                    disabled={busy || files.length === 0}
+                    onClick={handleUploadAndOcr}
+                    className={`${primaryButtonClass} mt-5 w-full py-4 lg:hidden`}
+                  >
+                    {uploading
+                      ? 'Uploading images...'
+                      : runningOcr
+                        ? 'Extracting products...'
+                        : 'Extract from Image →'}
+                  </button>
                 </div>
               </div>
 
-              {/* SELECTED FILES */}
-              <div className="flex min-w-0 flex-col">
+              {/* SELECTED FILES - DESKTOP ONLY */}
+              <div className="hidden min-w-0 flex-col lg:flex">
                 <div className="mb-3 flex items-center justify-between">
                   <h3 className="text-xs font-black uppercase tracking-wider">
                     Selected files
@@ -2426,9 +2460,9 @@ export default function NewOrder() {
             >
               {/* LEFT: STICKY ORIGINAL SLIP */}
               {hasSlipPreview && (
-                <aside className="sticky top-3 z-20 min-w-0 self-start lg:top-4">
+                <aside className="sticky top-2 z-30 min-w-0 self-start lg:top-4">
                   <div
-                    className={`${panelClass} overflow-hidden max-h-[42vh] lg:max-h-[calc(100vh-2rem)]`}
+                    className={`${panelClass} overflow-hidden max-h-[34dvh] lg:max-h-[calc(100vh-2rem)]`}
                   >
                     <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 dark:border-slate-800 sm:px-5 sm:py-4">
                       <div>
@@ -2445,7 +2479,7 @@ export default function NewOrder() {
                       </span>
                     </div>
 
-                    <div className="max-h-[calc(42vh-3.5rem)] overflow-y-auto p-3 lg:max-h-[calc(100vh-7rem)]">
+                    <div className="max-h-[calc(34dvh-3.5rem)] overflow-y-auto overscroll-contain p-3 lg:max-h-[calc(100vh-7rem)]">
                       <OcrResultPanel
                         results={ocrResults}
                         images={uploadedImages}
@@ -2460,7 +2494,7 @@ export default function NewOrder() {
               <div
                 className={`min-w-0 ${
                   hasSlipPreview
-                    ? 'lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1'
+                    ? 'max-h-[55dvh] overflow-y-auto overscroll-contain touch-pan-y pr-1 lg:max-h-[calc(100vh-2rem)] lg:pr-1'
                     : ''
                 }`}
               >
@@ -2902,10 +2936,10 @@ export default function NewOrder() {
                 <button
                   type="button"
                   disabled={busy || !hasDraftData}
-                  onClick={handleClearForm}
+                  onClick={() => setShowCancelConfirm(true)}
                   className="rounded-xl border border-white/15 px-5 py-3 text-xs font-bold text-slate-300 transition hover:bg-white/10 disabled:opacity-40"
                 >
-                  Clear form
+                  Cancel order
                 </button>
 
                 <button
@@ -2939,9 +2973,18 @@ export default function NewOrder() {
             type="button"
             disabled={busy}
             onClick={handleAddRow}
-            className="rounded-xl border border-slate-200 px-3.5 py-3 text-xs font-bold dark:border-slate-700"
+            className="rounded-xl border border-slate-200 px-3 py-3 text-xs font-bold dark:border-slate-700"
           >
             + Item
+          </button>
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setShowCancelConfirm(true)}
+            className="rounded-xl border border-red-200 bg-white px-3.5 py-3 text-xs font-black text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-900/60 dark:bg-slate-950 dark:text-red-400 dark:hover:bg-red-950/40"
+          >
+            Cancel
           </button>
 
           <button
@@ -2951,12 +2994,94 @@ export default function NewOrder() {
               event.preventDefault();
               document.querySelector('form')?.requestSubmit();
             }}
-            className="rounded-xl bg-emerald-600 px-5 py-3 text-xs font-black text-white disabled:opacity-40"
+            className="rounded-xl bg-emerald-600 px-4 py-3 text-xs font-black text-white disabled:opacity-40"
           >
-            {savingOrder ? 'Saving...' : 'Save order'}
+            {savingOrder ? 'Saving...' : 'Save'}
           </button>
         </div>
       </div>
+
+      {/* SAVE ORDER REVIEW MODAL */}
+      {showSaveReview && (
+        <div className="fixed inset-0 z-[100] flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+          <div className="max-h-[88vh] w-full max-w-xl overflow-hidden rounded-t-3xl bg-white shadow-2xl dark:bg-slate-900 sm:rounded-3xl">
+            <div className="flex items-start justify-between border-b border-slate-100 p-5 dark:border-slate-800 sm:p-6">
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-[0.18em] text-emerald-600">Review before saving</p>
+                <h2 className="mt-1 text-xl font-black text-slate-900 dark:text-white">Order summary</h2>
+                <p className="mt-1 text-xs text-slate-500">Please check the details before creating this order.</p>
+              </div>
+              <button type="button" onClick={() => setShowSaveReview(false)} className="rounded-full p-2 text-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Close">×</button>
+            </div>
+
+            <div className="max-h-[55vh] space-y-4 overflow-y-auto p-5 sm:p-6">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
+                  <p className="text-[10px] font-bold uppercase text-slate-400">Vendor</p>
+                  <p className="mt-1 break-words text-sm font-bold text-slate-800 dark:text-white">{selectedVendor?.vendorName || selectedVendor?.name || vendorId || 'Walk-in / General'}</p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
+                  <p className="text-[10px] font-bold uppercase text-slate-400">Order date</p>
+                  <p className="mt-1 text-sm font-bold text-slate-800 dark:text-white">{orderDate || 'Not set'}</p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
+                  <p className="text-[10px] font-bold uppercase text-slate-400">Products</p>
+                  <p className="mt-1 text-sm font-bold text-slate-800 dark:text-white">{rows.length} line item(s)</p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
+                  <p className="text-[10px] font-bold uppercase text-slate-400">Total quantity</p>
+                  <p className="mt-1 text-sm font-bold text-slate-800 dark:text-white">{orderSummary.totalQuantity} units</p>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="mb-2 text-xs font-black uppercase tracking-wide text-slate-500">Items in this order</h3>
+                <div className="space-y-2">
+                  {rows.map((row, index) => (
+                    <div key={row.id || `${row.description}-${index}`} className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="break-words text-sm font-bold text-slate-900 dark:text-white">{row.description || `Item ${index + 1}`}</p>
+                          <p className="mt-1 text-[11px] text-slate-500">{row.category || 'Product'}{row.size ? ` · ${row.size}` : ''}{row.density && row.category === 'Foam' ? ` · ${row.density}` : ''}</p>
+                          <p className="mt-1 text-[11px] text-slate-500">Qty: {row.quantity || 0} {normalizeUnit(row.unit)}</p>
+                        </div>
+                        {isAdmin && <p className="shrink-0 text-sm font-black text-emerald-700 dark:text-emerald-400">{formatCurrency(row.totalPrice)}</p>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {notes.trim() && <div className="rounded-xl bg-amber-50 p-3 dark:bg-amber-950/30"><p className="text-[10px] font-bold uppercase text-amber-700 dark:text-amber-400">Notes</p><p className="mt-1 whitespace-pre-wrap text-xs text-slate-700 dark:text-slate-200">{notes}</p></div>}
+
+              <div className="flex items-center justify-between rounded-xl bg-emerald-50 p-4 dark:bg-emerald-950/30">
+                <div><p className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400">Order total</p><p className="text-xs text-emerald-700/80 dark:text-emerald-300">{orderSummary.totalQuantity} total units</p></div>
+                <p className="text-lg font-black text-emerald-700 dark:text-emerald-300">{isAdmin ? formatCurrency(orderSummary.orderValue) : `${orderSummary.totalQuantity} units`}</p>
+              </div>
+            </div>
+
+            <div className="flex gap-2 border-t border-slate-100 p-4 dark:border-slate-800 sm:p-5">
+              <button type="button" disabled={busy} onClick={() => setShowSaveReview(false)} className="flex-1 rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300">Go back</button>
+              <button type="button" disabled={busy} onClick={() => { setShowSaveReview(false); handleSaveOrder({ preventDefault() {} }); }} className="flex-1 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white disabled:opacity-50">{savingOrder ? 'Saving...' : 'Confirm & Save'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CANCEL ORDER CONFIRMATION MODAL */}
+      {showCancelConfirm && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl dark:bg-slate-900">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-2xl text-red-600 dark:bg-red-950/50">!</div>
+            <h2 className="mt-4 text-center text-lg font-black text-slate-900 dark:text-white">Cancel this order?</h2>
+            <p className="mt-2 text-center text-sm leading-6 text-slate-500 dark:text-slate-400">Are you sure you want to cancel and discard all entered products, notes, and uploaded slip images? This cannot be undone.</p>
+            <div className="mt-6 flex gap-2">
+              <button type="button" onClick={() => setShowCancelConfirm(false)} className="flex-1 rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300">Keep order</button>
+              <button type="button" disabled={busy} onClick={async () => { setShowCancelConfirm(false); await handleClearForm(); }} className="flex-1 rounded-xl bg-red-600 px-4 py-3 text-sm font-black text-white disabled:opacity-50">Yes, cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
