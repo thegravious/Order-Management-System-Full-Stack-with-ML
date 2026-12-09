@@ -1,6 +1,7 @@
 import json
+import math
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from fastapi import FastAPI, File, Form, UploadFile
 import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -9,38 +10,81 @@ from sklearn.metrics.pairwise import cosine_similarity
 app = FastAPI(title="OMS ML Matching Service")
 
 
+def safe_str(value: Any, default: str = "") -> str:
+    if value is None or isinstance(value, (dict, list, tuple, set)):
+        return default
+    return str(value)
+
+
 def normalize_text(value: Any) -> str:
-    text = str(value or "").lower()
+    text = safe_str(value).lower()
     text = re.sub(r"\b0*(\d+)\s*[pd]\b", r"\1", text)
     text = re.sub(r"[^a-z0-9]+", " ", text).strip()
     return text
 
 
 def normalize_density(value: Any) -> str:
-    raw = re.sub(r"[^0-9]", "", str(value or ""))
+    raw = re.sub(r"[^0-9]", "", safe_str(value))
     return raw.lstrip("0") or ("0" if raw else "")
 
 
 def normalize_size(value: Any) -> str:
-    return re.sub(r"[^a-z0-9.]+", "", str(value or "").lower())
+    return re.sub(r"[^a-z0-9.]+", "", safe_str(value).lower())
 
 
 def parse_positive_quantity(value: Any) -> Any:
-    if value is None or value == "":
+    if value is None or isinstance(value, bool) or isinstance(value, (dict, list, tuple, set)):
+        return None
+    raw = safe_str(value).strip()
+    if not raw:
         return None
     try:
-        num = float(value)
-        if num > 0:
+        num = float(raw)
+        if math.isfinite(num) and num > 0:
             return int(num) if num.is_integer() else num
     except (TypeError, ValueError):
         pass
     return None
 
 
+def parse_threshold(value: Any, default: float = 0.3) -> float:
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        num = float(value)
+        if math.isfinite(num):
+            return max(0.0, min(1.0, num))
+    except (TypeError, ValueError):
+        pass
+    return default
+
+
+def coerce_row_dict(row: Any) -> Dict[str, Any]:
+    if isinstance(row, dict):
+        return dict(row)
+    return {"description": safe_str(row).strip()}
+
+
+def get_description(item: Dict[str, Any]) -> str:
+    for key in ("description", "productDescription", "name"):
+        val = safe_str(item.get(key)).strip()
+        if val:
+            return val
+    return ""
+
+
+def get_size(item: Dict[str, Any]) -> str:
+    for key in ("size", "dimensions"):
+        val = safe_str(item.get(key)).strip()
+        if val:
+            return val
+    return ""
+
+
 def parse_lines_to_rows(lines: List[str]) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     for raw_line in lines:
-        cleaned = str(raw_line or "").strip()
+        cleaned = safe_str(raw_line).strip()
         if len(re.findall(r"[A-Za-z0-9]", cleaned)) < 2:
             continue
         qty_match = re.search(
@@ -63,6 +107,9 @@ def parse_lines_to_rows(lines: List[str]) -> List[Dict[str, Any]]:
 
 
 def extract_candidates(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    if not isinstance(payload, dict):
+        return []
+
     raw_candidates: List[Dict[str, Any]] = []
 
     for key in ("candidates", "rates"):
@@ -70,7 +117,7 @@ def extract_candidates(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
         if isinstance(items, list):
             for c in items:
                 if isinstance(c, dict):
-                    raw_candidates.append(c)
+                    raw_candidates.append(dict(c))
                 elif isinstance(c, str) and c.strip():
                     raw_candidates.append({"description": c.strip()})
 
@@ -83,14 +130,14 @@ def extract_candidates(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
             if isinstance(corr, dict):
                 raw_candidates.append(
                     {
-                        "description": corr.get("description") or corr.get("productDescription") or "",
-                        "size": corr.get("size") or corr.get("dimensions") or "",
-                        "density": corr.get("density") or "",
+                        "description": get_description(corr),
+                        "size": get_size(corr),
+                        "density": safe_str(corr.get("density")).strip(),
                         "quantity": parse_positive_quantity(
                             corr.get("quantity") or corr.get("orderedQty") or corr.get("qty")
                         ),
-                        "unit": corr.get("unit") or "",
-                        "category": corr.get("category") or "",
+                        "unit": safe_str(corr.get("unit")).strip(),
+                        "category": safe_str(corr.get("category")).strip(),
                         "source": "correction",
                     }
                 )
@@ -108,17 +155,14 @@ def extract_candidates(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
                     continue
                 raw_candidates.append(
                     {
-                        "description": prod.get("description")
-                        or prod.get("productDescription")
-                        or prod.get("name")
-                        or "",
-                        "size": prod.get("size") or prod.get("dimensions") or "",
-                        "density": prod.get("density") or "",
+                        "description": get_description(prod),
+                        "size": get_size(prod),
+                        "density": safe_str(prod.get("density")).strip(),
                         "quantity": parse_positive_quantity(
                             prod.get("quantity") or prod.get("orderedQty") or prod.get("qty")
                         ),
-                        "unit": prod.get("unit") or "",
-                        "category": prod.get("category") or "",
+                        "unit": safe_str(prod.get("unit")).strip(),
+                        "category": safe_str(prod.get("category")).strip(),
                         "source": "order",
                     }
                 )
@@ -126,20 +170,19 @@ def extract_candidates(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
     seen = set()
     unique_candidates: List[Dict[str, Any]] = []
     for cand in raw_candidates:
-        desc = str(
-            cand.get("description") or cand.get("productDescription") or cand.get("name") or ""
-        ).strip()
-        size = str(cand.get("size") or cand.get("dimensions") or "").strip()
+        desc = get_description(cand)
+        if not desc:
+            continue
+        norm_desc = normalize_text(desc)
+        if not norm_desc:
+            continue
+        size = get_size(cand)
         density = normalize_density(cand.get("density"))
         qty = parse_positive_quantity(
             cand.get("quantity") or cand.get("orderedQty") or cand.get("qty")
         )
-        key = (
-            normalize_text(desc),
-            normalize_size(size),
-            density,
-        )
-        if not any(key) or key in seen:
+        key = (norm_desc, normalize_size(size), density)
+        if key in seen:
             continue
         seen.add(key)
         unique_candidates.append(
@@ -156,9 +199,22 @@ def extract_candidates(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def row_to_text(row: Dict[str, Any]) -> str:
-    return normalize_text(
-        str(row.get("description") or row.get("productDescription") or row.get("name") or "")
-    )
+    return normalize_text(get_description(row))
+
+
+def build_unmatched_row(row_dict: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        **row_dict,
+        "matched": False,
+        "matchScore": 0.0,
+        "matchedCandidate": None,
+        "corrected": dict(row_dict),
+    }
+
+
+@app.get("/")
+def root() -> Dict[str, str]:
+    return {"status": "ok"}
 
 
 @app.get("/health")
@@ -168,135 +224,142 @@ def health() -> Dict[str, str]:
 
 @app.post("/extract-slip")
 async def extract_slip(
-    file: UploadFile = File(...),
+    file: Optional[UploadFile] = File(default=None),
     raw_text: str = Form(default=""),
     lines_json: str = Form(default=""),
 ) -> Dict[str, Any]:
-    _ = await file.read()
-    lines: List[str] = []
+    if file is not None:
+        try:
+            _ = await file.read()
+        except Exception:
+            pass
 
+    lines: List[str] = []
     if lines_json:
         try:
             parsed_lines = json.loads(lines_json)
             if isinstance(parsed_lines, list):
-                lines = [str(x).strip() for x in parsed_lines if str(x).strip()]
+                lines = [safe_str(x).strip() for x in parsed_lines if safe_str(x).strip()]
         except Exception:
             pass
 
     if not lines and raw_text:
-        lines = [ln.strip() for ln in re.split(r"[\r\n]+", raw_text) if ln.strip()]
+        lines = [ln.strip() for ln in re.split(r"[\r\n]+", safe_str(raw_text)) if ln.strip()]
 
     rows = parse_lines_to_rows(lines)
+    filename = safe_str(getattr(file, "filename", ""))
     return {
         "engine": "FastAPI + scikit-learn TF-IDF",
         "lines": lines,
         "rows": rows,
         "meta": {
-            "unmatched": [] if rows else [file.filename or "slip"],
-            "filename": file.filename or "",
+            "unmatched": [] if rows else [filename or "slip"],
+            "filename": filename,
         },
     }
 
 
 @app.post("/correct")
 async def correct_rows(payload: Dict[str, Any]) -> Dict[str, Any]:
-    rows = payload.get("rows") or payload.get("items") or []
-    candidates = extract_candidates(payload)
-    threshold = float(payload.get("threshold", 0.3))
+    safe_payload = payload if isinstance(payload, dict) else {}
+    raw_rows = safe_payload.get("rows")
+    if not isinstance(raw_rows, list):
+        raw_rows = safe_payload.get("items")
+    if not isinstance(raw_rows, list):
+        raw_rows = []
 
-    if not rows:
-        return {"rows": [], "predictions": []}
+    candidates = extract_candidates(safe_payload)
+    threshold = parse_threshold(safe_payload.get("threshold"), default=0.3)
 
-    queries = [row_to_text(r if isinstance(r, dict) else {"description": r}) for r in rows]
+    if not raw_rows:
+        return {"rows": [], "predictions": [], "candidateCount": len(candidates)}
+
+    row_dicts = [coerce_row_dict(r) for r in raw_rows]
+    queries = [row_to_text(r) for r in row_dicts]
     cand_texts = [row_to_text(c) for c in candidates]
+
+    valid_cand_indices = [i for i, txt in enumerate(cand_texts) if txt]
+    valid_cand_texts = [cand_texts[i] for i in valid_cand_indices]
 
     updated_rows: List[Dict[str, Any]] = []
     predictions: List[Dict[str, Any]] = []
 
-    if any(queries) and cand_texts:
-        vectorizer = TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 4))
-        matrix = vectorizer.fit_transform(queries + cand_texts)
-        q_mat = matrix[: len(queries)]
-        c_mat = matrix[len(queries) :]
-        sim_matrix = cosine_similarity(q_mat, c_mat)
+    if any(queries) and valid_cand_texts:
+        try:
+            vectorizer = TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 4))
+            matrix = vectorizer.fit_transform(queries + valid_cand_texts)
+            q_mat = matrix[: len(queries)]
+            c_mat = matrix[len(queries) :]
+            sim_matrix = cosine_similarity(q_mat, c_mat)
+        except ValueError:
+            sim_matrix = None
 
-        for idx, row in enumerate(rows):
-            row_dict = row if isinstance(row, dict) else {"description": str(row)}
+        for idx, row_dict in enumerate(row_dicts):
+            query_text = queries[idx]
+            if sim_matrix is None or not query_text:
+                updated_rows.append(build_unmatched_row(row_dict))
+                predictions.append(
+                    {"index": idx, "matched": False, "score": 0.0, "candidate": None}
+                )
+                continue
+
             scores = sim_matrix[idx]
-            best_idx = int(np.argmax(scores))
-            best_score = float(scores[best_idx])
-            best_cand = candidates[best_idx]
+            best_pos = int(np.argmax(scores))
+            best_score = float(scores[best_pos])
+            if not math.isfinite(best_score) or best_score <= 0.0:
+                updated_rows.append(build_unmatched_row(row_dict))
+                predictions.append(
+                    {"index": idx, "matched": False, "score": 0.0, "candidate": None}
+                )
+                continue
 
-            row_desc = str(
-                row_dict.get("description") or row_dict.get("productDescription") or ""
-            ).strip()
-            row_size = str(row_dict.get("size") or row_dict.get("dimensions") or "").strip()
+            best_cand = candidates[valid_cand_indices[best_pos]]
+
+            row_desc = get_description(row_dict)
+            row_size = normalize_size(get_size(row_dict))
             row_density = normalize_density(row_dict.get("density"))
-            row_unit = str(row_dict.get("unit") or "").strip()
-            row_qty = parse_positive_quantity(
-                row_dict.get("quantity") or row_dict.get("orderedQty") or row_dict.get("qty")
-            )
 
-            cand_desc = str(best_cand.get("description") or "").strip()
-            cand_size = str(best_cand.get("size") or best_cand.get("dimensions") or "").strip()
+            cand_desc = get_description(best_cand)
+            cand_size = normalize_size(get_size(best_cand))
             cand_density = normalize_density(best_cand.get("density"))
-            cand_unit = str(best_cand.get("unit") or "").strip()
-            cand_qty = parse_positive_quantity(best_cand.get("quantity"))
 
             adjusted_score = best_score
             if row_density and cand_density and row_density == cand_density:
                 adjusted_score = min(1.0, adjusted_score + 0.08)
-            if row_size and cand_size and normalize_size(row_size) == normalize_size(cand_size):
+            if row_size and cand_size and row_size == cand_size:
                 adjusted_score = min(1.0, adjusted_score + 0.08)
 
             matched = adjusted_score >= threshold
             chosen = best_cand if matched else None
 
-            resolved_qty = row_qty if row_qty is not None else (cand_qty if chosen else None)
-
             corrected_obj: Dict[str, Any] = {
-                "description": (cand_desc if chosen and cand_desc else row_desc),
-                "size": (row_size or (cand_size if chosen else "")),
-                "density": (row_density or (cand_density if chosen else "")),
-                "unit": (row_unit or (cand_unit if chosen else "")),
-            }
-            if resolved_qty is not None:
-                corrected_obj["quantity"] = resolved_qty
-
-            updated_row = {
                 **row_dict,
-                "matched": matched,
-                "matchScore": round(adjusted_score * 100, 2),
-                "matchedCandidate": chosen,
-                "corrected": corrected_obj,
+                "description": cand_desc if (chosen and cand_desc) else row_desc,
             }
-            updated_rows.append(updated_row)
+
+            score_pct = round(adjusted_score * 100, 2)
+            updated_rows.append(
+                {
+                    **row_dict,
+                    "matched": matched,
+                    "matchScore": score_pct,
+                    "matchedCandidate": chosen,
+                    "corrected": corrected_obj,
+                }
+            )
             predictions.append(
                 {
                     "index": idx,
                     "matched": matched,
-                    "score": round(adjusted_score * 100, 2),
+                    "score": score_pct,
                     "candidate": chosen,
                 }
             )
     else:
-        for idx, row in enumerate(rows):
-            row_dict = row if isinstance(row, dict) else {"description": str(row)}
-            updated_rows.append(
-                {
-                    **row_dict,
-                    "matched": False,
-                    "matchScore": 0.0,
-                    "matchedCandidate": None,
-                }
-            )
+        for idx, row_dict in enumerate(row_dicts):
+            updated_rows.append(build_unmatched_row(row_dict))
             predictions.append(
-                {
-                    "index": idx,
-                    "matched": False,
-                    "score": 0.0,
-                    "candidate": None,
-                }
+                {"index": idx, "matched": False, "score": 0.0, "candidate": None}
             )
 
     return {
