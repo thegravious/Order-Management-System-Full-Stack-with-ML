@@ -890,25 +890,58 @@ async function applyMlCorrections(
     const predictions = Array.isArray(data?.predictions)
       ? data.predictions
       : [];
+    const responseRows = Array.isArray(data?.rows) ? data.rows : [];
 
     return withOriginals.map((row, index) => {
       const prediction = predictions[index];
+      const fallbackRow = responseRows[index];
 
-      if (!prediction) return row;
+      if (!prediction && !fallbackRow) return row;
+
+      const candidateObj =
+        prediction?.candidate && typeof prediction.candidate === 'object'
+          ? prediction.candidate
+          : fallbackRow?.matchedCandidate &&
+              typeof fallbackRow.matchedCandidate === 'object'
+            ? fallbackRow.matchedCandidate
+            : null;
+
+      const correctedObj =
+        fallbackRow?.corrected && typeof fallbackRow.corrected === 'object'
+          ? fallbackRow.corrected
+          : null;
 
       const sourcePredictions =
-        prediction.predictions && typeof prediction.predictions === 'object'
+        prediction?.predictions && typeof prediction.predictions === 'object'
           ? prediction.predictions
-          : prediction.suggestions &&
+          : prediction?.suggestions &&
               typeof prediction.suggestions === 'object'
             ? prediction.suggestions
-            : prediction;
+            : prediction || {};
 
       const updates = {};
       const appliedFields = [];
 
       for (const field of ML_FIELDS) {
-        const candidate = getPredictionValue(sourcePredictions[field]);
+        let candidate = getPredictionValue(sourcePredictions[field]);
+
+        if (!candidate && prediction?.matched && candidateObj?.[field]) {
+          candidate = {
+            value: candidateObj[field],
+            confidence:
+              Number(prediction?.score ?? prediction?.confidence) || 0,
+            source: candidateObj.source || prediction?.source || 'ml',
+          };
+        }
+
+        if (!candidate && prediction?.matched && correctedObj?.[field]) {
+          candidate = {
+            value: correctedObj[field],
+            confidence:
+              Number(prediction?.score ?? prediction?.confidence) || 0,
+            source: prediction?.source || 'ml',
+          };
+        }
 
         if (!candidate) continue;
 
@@ -953,7 +986,8 @@ async function applyMlCorrections(
       }
 
       const isMatched =
-        Boolean(prediction.matched) || appliedFields.length > 0;
+        Boolean(prediction?.matched || fallbackRow?.matched) ||
+        appliedFields.length > 0;
 
       const updated = {
         ...row,
@@ -962,8 +996,17 @@ async function applyMlCorrections(
         density: category === 'Foam' ? updates.density ?? row.density : '',
         mlMatch: {
           matched: isMatched,
-          source: prediction.source || '',
-          confidence: Number(prediction.confidence) || 0,
+          source:
+            prediction?.source ||
+            candidateObj?.source ||
+            fallbackRow?.source ||
+            '',
+          confidence:
+            Number(
+              prediction?.confidence ??
+                prediction?.score ??
+                fallbackRow?.matchScore
+            ) || 0,
           appliedFields,
         },
       };
@@ -1032,7 +1075,9 @@ function StatCard({ label, value, detail, icon, accent = 'indigo' }) {
           </p>
         </div>
 
-        <span className={`flex h-10 w-10 items-center justify-center rounded-xl text-lg ${accents[accent]}`}>
+        <span
+          className={`flex h-10 w-10 items-center justify-center rounded-xl text-lg ${accents[accent]}`}
+        >
           {icon}
         </span>
       </div>
@@ -1057,7 +1102,9 @@ export default function NewOrder() {
   const [files, setFiles] = useState([]);
   const [uploadedImages, setUploadedImages] = useState([]);
   const [ocrResults, setOcrResults] = useState([]);
-  const [activeOcrProvider, setActiveOcrProvider] = useState(getStoredOcrProvider);
+  const [activeOcrProvider, setActiveOcrProvider] = useState(
+    getStoredOcrProvider
+  );
   const [rows, setRows] = useState([]);
   const [unmatched, setUnmatched] = useState([]);
   const [rawText, setRawText] = useState('');
@@ -3001,62 +3048,150 @@ export default function NewOrder() {
           <div className="max-h-[88vh] w-full max-w-xl overflow-hidden rounded-t-3xl bg-white shadow-2xl dark:bg-slate-900 sm:rounded-3xl">
             <div className="flex items-start justify-between border-b border-slate-100 p-5 dark:border-slate-800 sm:p-6">
               <div>
-                <p className="text-[10px] font-black uppercase tracking-[0.18em] text-emerald-600">Review before saving</p>
-                <h2 className="mt-1 text-xl font-black text-slate-900 dark:text-white">Order summary</h2>
-                <p className="mt-1 text-xs text-slate-500">Please check the details before creating this order.</p>
+                <p className="text-[10px] font-black uppercase tracking-[0.18em] text-emerald-600">
+                  Review before saving
+                </p>
+                <h2 className="mt-1 text-xl font-black text-slate-900 dark:text-white">
+                  Order summary
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  Please check the details before creating this order.
+                </p>
               </div>
-              <button type="button" onClick={() => setShowSaveReview(false)} className="rounded-full p-2 text-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Close">×</button>
+              <button
+                type="button"
+                onClick={() => setShowSaveReview(false)}
+                className="rounded-full p-2 text-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="Close"
+              >
+                ×
+              </button>
             </div>
 
             <div className="max-h-[55vh] space-y-4 overflow-y-auto p-5 sm:p-6">
               <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
-                  <p className="text-[10px] font-bold uppercase text-slate-400">Vendor</p>
-                  <p className="mt-1 break-words text-sm font-bold text-slate-800 dark:text-white">{selectedVendor?.vendorName || selectedVendor?.name || vendorId || 'Walk-in / General'}</p>
+                  <p className="text-[10px] font-bold uppercase text-slate-400">
+                    Vendor
+                  </p>
+                  <p className="mt-1 break-words text-sm font-bold text-slate-800 dark:text-white">
+                    {selectedVendor?.vendorName ||
+                      selectedVendor?.name ||
+                      vendorId ||
+                      'Walk-in / General'}
+                  </p>
                 </div>
                 <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
-                  <p className="text-[10px] font-bold uppercase text-slate-400">Order date</p>
-                  <p className="mt-1 text-sm font-bold text-slate-800 dark:text-white">{orderDate || 'Not set'}</p>
+                  <p className="text-[10px] font-bold uppercase text-slate-400">
+                    Order date
+                  </p>
+                  <p className="mt-1 text-sm font-bold text-slate-800 dark:text-white">
+                    {orderDate || 'Not set'}
+                  </p>
                 </div>
                 <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
-                  <p className="text-[10px] font-bold uppercase text-slate-400">Products</p>
-                  <p className="mt-1 text-sm font-bold text-slate-800 dark:text-white">{rows.length} line item(s)</p>
+                  <p className="text-[10px] font-bold uppercase text-slate-400">
+                    Products
+                  </p>
+                  <p className="mt-1 text-sm font-bold text-slate-800 dark:text-white">
+                    {rows.length} line item(s)
+                  </p>
                 </div>
                 <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
-                  <p className="text-[10px] font-bold uppercase text-slate-400">Total quantity</p>
-                  <p className="mt-1 text-sm font-bold text-slate-800 dark:text-white">{orderSummary.totalQuantity} units</p>
+                  <p className="text-[10px] font-bold uppercase text-slate-400">
+                    Total quantity
+                  </p>
+                  <p className="mt-1 text-sm font-bold text-slate-800 dark:text-white">
+                    {orderSummary.totalQuantity} units
+                  </p>
                 </div>
               </div>
 
               <div>
-                <h3 className="mb-2 text-xs font-black uppercase tracking-wide text-slate-500">Items in this order</h3>
+                <h3 className="mb-2 text-xs font-black uppercase tracking-wide text-slate-500">
+                  Items in this order
+                </h3>
                 <div className="space-y-2">
                   {rows.map((row, index) => (
-                    <div key={row.id || `${row.description}-${index}`} className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+                    <div
+                      key={row.id || `${row.description}-${index}`}
+                      className="rounded-xl border border-slate-200 p-3 dark:border-slate-700"
+                    >
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <p className="break-words text-sm font-bold text-slate-900 dark:text-white">{row.description || `Item ${index + 1}`}</p>
-                          <p className="mt-1 text-[11px] text-slate-500">{row.category || 'Product'}{row.size ? ` · ${row.size}` : ''}{row.density && row.category === 'Foam' ? ` · ${row.density}` : ''}</p>
-                          <p className="mt-1 text-[11px] text-slate-500">Qty: {row.quantity || 0} {normalizeUnit(row.unit)}</p>
+                          <p className="break-words text-sm font-bold text-slate-900 dark:text-white">
+                            {row.description || `Item ${index + 1}`}
+                          </p>
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            {row.category || 'Product'}
+                            {row.size ? ` · ${row.size}` : ''}
+                            {row.density && row.category === 'Foam'
+                              ? ` · ${row.density}`
+                              : ''}
+                          </p>
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            Qty: {row.quantity || 0} {normalizeUnit(row.unit)}
+                          </p>
                         </div>
-                        {isAdmin && <p className="shrink-0 text-sm font-black text-emerald-700 dark:text-emerald-400">{formatCurrency(row.totalPrice)}</p>}
+                        {isAdmin && (
+                          <p className="shrink-0 text-sm font-black text-emerald-700 dark:text-emerald-400">
+                            {formatCurrency(row.totalPrice)}
+                          </p>
+                        )}
                       </div>
                     </div>
                   ))}
                 </div>
               </div>
 
-              {notes.trim() && <div className="rounded-xl bg-amber-50 p-3 dark:bg-amber-950/30"><p className="text-[10px] font-bold uppercase text-amber-700 dark:text-amber-400">Notes</p><p className="mt-1 whitespace-pre-wrap text-xs text-slate-700 dark:text-slate-200">{notes}</p></div>}
+              {notes.trim() && (
+                <div className="rounded-xl bg-amber-50 p-3 dark:bg-amber-950/30">
+                  <p className="text-[10px] font-bold uppercase text-amber-700 dark:text-amber-400">
+                    Notes
+                  </p>
+                  <p className="mt-1 whitespace-pre-wrap text-xs text-slate-700 dark:text-slate-200">
+                    {notes}
+                  </p>
+                </div>
+              )}
 
               <div className="flex items-center justify-between rounded-xl bg-emerald-50 p-4 dark:bg-emerald-950/30">
-                <div><p className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400">Order total</p><p className="text-xs text-emerald-700/80 dark:text-emerald-300">{orderSummary.totalQuantity} total units</p></div>
-                <p className="text-lg font-black text-emerald-700 dark:text-emerald-300">{isAdmin ? formatCurrency(orderSummary.orderValue) : `${orderSummary.totalQuantity} units`}</p>
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400">
+                    Order total
+                  </p>
+                  <p className="text-xs text-emerald-700/80 dark:text-emerald-300">
+                    {orderSummary.totalQuantity} total units
+                  </p>
+                </div>
+                <p className="text-lg font-black text-emerald-700 dark:text-emerald-300">
+                  {isAdmin
+                    ? formatCurrency(orderSummary.orderValue)
+                    : `${orderSummary.totalQuantity} units`}
+                </p>
               </div>
             </div>
 
             <div className="flex gap-2 border-t border-slate-100 p-4 dark:border-slate-800 sm:p-5">
-              <button type="button" disabled={busy} onClick={() => setShowSaveReview(false)} className="flex-1 rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300">Go back</button>
-              <button type="button" disabled={busy} onClick={() => { setShowSaveReview(false); handleSaveOrder({ preventDefault() {} }); }} className="flex-1 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white disabled:opacity-50">{savingOrder ? 'Saving...' : 'Confirm & Save'}</button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setShowSaveReview(false)}
+                className="flex-1 rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+              >
+                Go back
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setShowSaveReview(false);
+                  handleSaveOrder({ preventDefault() {} });
+                }}
+                className="flex-1 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white disabled:opacity-50"
+              >
+                {savingOrder ? 'Saving...' : 'Confirm & Save'}
+              </button>
             </div>
           </div>
         </div>
@@ -3066,12 +3201,35 @@ export default function NewOrder() {
       {showCancelConfirm && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
           <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl dark:bg-slate-900">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-2xl text-red-600 dark:bg-red-950/50">!</div>
-            <h2 className="mt-4 text-center text-lg font-black text-slate-900 dark:text-white">Cancel this order?</h2>
-            <p className="mt-2 text-center text-sm leading-6 text-slate-500 dark:text-slate-400">Are you sure you want to cancel and discard all entered products, notes, and uploaded slip images? This cannot be undone.</p>
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-2xl text-red-600 dark:bg-red-950/50">
+              !
+            </div>
+            <h2 className="mt-4 text-center text-lg font-black text-slate-900 dark:text-white">
+              Cancel this order?
+            </h2>
+            <p className="mt-2 text-center text-sm leading-6 text-slate-500 dark:text-slate-400">
+              Are you sure you want to cancel and discard all entered products,
+              notes, and uploaded slip images? This cannot be undone.
+            </p>
             <div className="mt-6 flex gap-2">
-              <button type="button" onClick={() => setShowCancelConfirm(false)} className="flex-1 rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300">Keep order</button>
-              <button type="button" disabled={busy} onClick={async () => { setShowCancelConfirm(false); await handleClearForm(); }} className="flex-1 rounded-xl bg-red-600 px-4 py-3 text-sm font-black text-white disabled:opacity-50">Yes, cancel</button>
+              <button
+                type="button"
+                onClick={() => setShowCancelConfirm(false)}
+                className="flex-1 rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+              >
+                Keep order
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setShowCancelConfirm(false);
+                  await handleClearForm();
+                }}
+                className="flex-1 rounded-xl bg-red-600 px-4 py-3 text-sm font-black text-white disabled:opacity-50"
+              >
+                Yes, cancel
+              </button>
             </div>
           </div>
         </div>
